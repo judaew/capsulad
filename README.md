@@ -1,7 +1,3 @@
----
-revision: capsulad 1.0.0
----
-
 # Capsulad
 
 Capsulad is a local control daemon for Capsula v14. It replaces the stock

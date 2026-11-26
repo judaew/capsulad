@@ -1,5 +1,5 @@
 ---
-revision: capsulad 1.0.0
+revision: capsulad 1.0.1
 ---
 
 # Limitations and technical debt

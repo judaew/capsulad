@@ -1,6 +1,6 @@
 [package]
 name = "capsulad"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 rust-version = "1.100.0"
 description = "Rust replacement for the local control plane of Capsula Large (capsulad + CLI tools)"
