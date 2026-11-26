@@ -1,0 +1,43 @@
+//! Daemon events (spec 16): the single event bus consumed by the
+//! orchestrator.
+
+use crate::bluetooth::BtEvent;
+use crate::daemon::led_manager::LedNotify;
+use crate::touch::mic::MicSwitchEvent;
+use crate::touch::Gesture;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DaemonEvent {
+    Gesture(Gesture),
+    MicSwitch(MicSwitchEvent),
+    Bluetooth(BtEvent),
+    Led(LedNotify),
+    /// Rotate gesture ended: apply the final volume + schedule LED off.
+    RotateEnd,
+    /// Input thread lost its device (reconnect handled by touch module).
+    InputLost(String),
+}
+
+impl From<Gesture> for DaemonEvent {
+    fn from(g: Gesture) -> Self {
+        DaemonEvent::Gesture(g)
+    }
+}
+
+impl From<MicSwitchEvent> for DaemonEvent {
+    fn from(m: MicSwitchEvent) -> Self {
+        DaemonEvent::MicSwitch(m)
+    }
+}
+
+impl From<BtEvent> for DaemonEvent {
+    fn from(b: BtEvent) -> Self {
+        DaemonEvent::Bluetooth(b)
+    }
+}
+
+impl From<LedNotify> for DaemonEvent {
+    fn from(l: LedNotify) -> Self {
+        DaemonEvent::Led(l)
+    }
+}

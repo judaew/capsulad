@@ -1,0 +1,28 @@
+#! /bin/sh
+
+PEERS="-p ua.pool.ntp.org -p europe.pool.ntp.org -p time1.google.com -p time2.google.com -p time3.google.com -p time4.google.com"
+
+case "$1" in
+  start)
+    printf "Starting ntpd: "
+    (ntpd $PEERS -d -n 2>&1 | logger -t ntpd -p daemon.info) &
+    [ $? = 0 ] && echo "OK" || echo "FAIL"
+    ;;
+  stop)
+    printf "Stopping ntpd: "
+    pkill ntpd
+    [ $? = 0 ] && echo "OK" || echo "FAIL"
+    ;;
+  restart|reload)
+    echo "Restarting ntpd: "
+    $0 stop
+    sleep 1
+    $0 start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|reload}" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

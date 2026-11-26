@@ -1,0 +1,3 @@
+#!/bin/sh
+# obex disabled
+exit 0

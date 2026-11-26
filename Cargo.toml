@@ -1,0 +1,58 @@
+[package]
+name = "capsulad"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Rust replacement for the local control plane of Capsula Large (capsulad + CLI tools)"
+license = "MIT"
+authors = ["capsula project"]
+
+[lib]
+name = "capsulad"
+path = "src/lib.rs"
+
+# Thin diagnostic/CLI binaries; all logic lives in the `capsulad` library.
+[[bin]]
+name = "ledctl"
+path = "src/bin/ledctl.rs"
+[[bin]]
+name = "animctl"
+path = "src/bin/animctl.rs"
+[[bin]]
+name = "touchctl"
+path = "src/bin/touchctl.rs"
+[[bin]]
+name = "capplay"
+path = "src/bin/capplay.rs"
+[[bin]]
+name = "capbt"
+path = "src/bin/capbt.rs"
+[[bin]]
+name = "capsulad"
+path = "src/bin/capsulad.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "signal", "process", "io-util"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing", "comms"] }
+evdev = "0.13"
+symphonia = { version = "0.6", default-features = true, features = ["isomp4", "aac", "alac", "mp3"] }
+symphonia-opus = "0.1"
+libloading = "0.8"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+futures-util = { version = "0.3", default-features = false }
+libc = "0.2"
+# HTTPS for the voice assistant. `rustls` keeps the cross-build free of
+# native-tls/OpenSSL (the target only ships libssl.so.1.1 runtime).
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

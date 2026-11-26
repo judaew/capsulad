@@ -1,0 +1,10 @@
+target
+dist
+.DS_Store
+*.tar.gz
+assistant.env
+.direnv
+.envrc
+# Stock assets pulled from the device by deploy/pull-fixtures.sh.
+# Never tracked; synthetic generated.*/als* fixtures stay in the repo.
+tests/fixtures/device-data/

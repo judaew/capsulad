@@ -1,0 +1,37 @@
+# capsulad - list of files owned by the project.
+#
+# Paths are relative to the overlay upper root (after pivot_root these are
+# ordinary /usr/bin, /etc, ...). This file is sourced by install.sh/uninstall.sh.
+#
+# HARD RULE: usr/bin/adbd is NOT in any list and must never be added.
+# Some init files were written directly on the speaker to disable vendor
+# services; they are now ours too and are NEVER removed by uninstall.
+
+# Binaries in /usr/bin. capsulad-bt-loopback was removed from the repo:
+# A2DP AAC now belongs to the daemon itself (2026-11-23). uninstall keeps
+# legacy cleanup for devices where the old helper might still be running.
+BINARIES="capsulad ledctl animctl touchctl capplay capbt"
+
+# /etc/init.d: our service; removed by uninstall.
+INITD_REMOVABLE="S97capsulad.sh"
+
+# /etc/init.d: device policy + boot hook. Never removed.
+# S97voice-agent.sh stays as a shadow so the vendor voice-agent cannot start;
+# uninstall rewrites it to a no-op instead of deleting it.
+INITD_PERSISTENT=".usb_config S49ntp S61obex S95telemetry.sh S96stereoctl.sh \
+S97okcall.sh S97voice-agent.sh S98selfcheck.sh S99btctl.sh S99sysmon.sh"
+
+# Configs in /etc.
+CONFIG_REMOVABLE="etc/pulse/system.pa"
+CONFIG_PERSISTENT="etc/dnsmasq.conf"
+
+# Reference example with all defaults. Not the active config: installer puts it
+# in /data/capsula/config/capsulad-example.conf and never overwrites an operator
+# capsulad.conf.
+EXAMPLE_CONFIG="capsulad-example.conf"
+
+# Data under /data/capsula is created by the installer but untouched by uninstall.
+# /data/capsula/config/sys_volume (system sound volume, default 40) is created only
+# when missing: it is an operator-editable file.
+# Music volume is not persisted: it lives in daemon memory, with no file.
+DATA_DIRS="/data/capsula/music /data/capsula/config /data/capsula/state"

@@ -1,0 +1,606 @@
+//! Voice assistant: `long_press` → Deepgram STT → DeepSeek → Deepgram TTS.
+//!
+//! The controlling daemon owns the event loop; everything blocking (Pulse
+//! capture, HTTPS, MP3 playback) runs in `spawn_blocking`. A trigger cancels
+//! an in-flight answer, mutes A2DP PCM locally, pauses AVRCP music and starts
+//! `listening.json` from live RMS. On success or failure the original music
+//! state is restored (docs/assistant.md).
+
+pub mod audio;
+pub mod client;
+pub mod config;
+pub mod history;
+pub mod wav;
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::{spawn_blocking, JoinError};
+
+use crate::anim::model::Animation;
+use crate::bluetooth::{AssistantPauseState, BtCommand};
+use crate::config::Config;
+use crate::daemon::actions::SND_LISTENING_START;
+use crate::daemon::led_manager::{LedManager, LedOwner};
+use crate::error::{CapError, CapResult};
+use crate::player::commands::{MusicCommand, SoundRequest};
+use crate::player::music::MusicStatusProbe;
+use crate::player::SoundsLaneControl;
+
+pub use config::{load_keys, AssistantKeys};
+pub use history::{History, Message};
+
+/// Short, spoken Ukrainian, no markdown. Deepgram Flux Ukrainian has no text
+/// normalization (Early Access), so ask the model to spell numbers and dates.
+pub const SYSTEM_PROMPT: &str = "You are a voice assistant on a smart speaker. Reply in English, briefly, naturally, and as if speaking. Write numbers, dates, and units as words, without digits. Do not use markup, lists, tables, emoji, or quotation marks. Do not add explanations about yourself. If you do not know the answer, say so in one sentence.";
+
+/// Guard against an accidentally pasted book becoming every LLM request.
+const MAX_SYSTEM_PROMPT_BYTES: usize = 8192;
+
+/// Read the editable system prompt. The file is re-read for every turn, so an
+/// operator can change it on the device without rebuilding or restarting
+/// `capsulad`. Missing, empty, invalid or oversized files fall back to the
+/// built-in prompt; the prompt text itself is never logged.
+pub fn load_system_prompt(cfg: &Config) -> String {
+    let path = cfg.assistant_prompt_file();
+    match std::fs::read(&path) {
+        Ok(bytes) if bytes.len() > MAX_SYSTEM_PROMPT_BYTES => {
+            tracing::warn!(
+                file = %path.display(),
+                bytes = bytes.len(),
+                limit = MAX_SYSTEM_PROMPT_BYTES,
+                "assistant prompt file too large; using built-in prompt"
+            );
+            SYSTEM_PROMPT.to_string()
+        }
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    tracing::debug!(
+                        file = %path.display(),
+                        "assistant prompt file empty; using built-in prompt"
+                    );
+                    SYSTEM_PROMPT.to_string()
+                } else {
+                    tracing::debug!(
+                        file = %path.display(),
+                        bytes = trimmed.len(),
+                        "assistant system prompt loaded"
+                    );
+                    trimmed.to_string()
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    file = %path.display(),
+                    "assistant prompt file is not UTF-8; using built-in prompt"
+                );
+                SYSTEM_PROMPT.to_string()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tracing::debug!(
+                file = %path.display(),
+                "assistant prompt file missing; using built-in prompt"
+            );
+            SYSTEM_PROMPT.to_string()
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                file = %path.display(),
+                "assistant prompt file unreadable; using built-in prompt"
+            );
+            SYSTEM_PROMPT.to_string()
+        }
+    }
+}
+
+/// `listening_start.json` starts dark and becomes visible around 80 ms. Let it
+/// play a few frames before the RMS-driven `listening.json` preempts it,
+/// otherwise a long_press looks like nothing happened. Capture already runs in
+/// parallel, so no speech is lost.
+const LED_ACK_DELAY_MS: u64 = 180;
+
+#[derive(Clone)]
+pub struct AssistantContext {
+    pub cfg: Arc<Config>,
+    pub keys: Arc<AssistantKeys>,
+    pub led_manager: Arc<LedManager>,
+    /// Stock trigger acknowledgement, reused when follow-up re-arms.
+    pub ack_anim: Option<Arc<Animation>>,
+    /// RMS-driven `listening.json` (capture and answer playback).
+    pub listening_anim: Option<Arc<Animation>>,
+    /// Looped `thinking_loop.json` while NIM forms the answer.
+    pub thinking_anim: Option<Arc<Animation>>,
+    pub error_anim: Option<Arc<Animation>>,
+    /// 0..1000 RMS shared with the LED driver.
+    pub level: Arc<AtomicU32>,
+    /// Local mute of the A2DP PCM worker.
+    pub duck: Arc<AtomicBool>,
+    /// Full clear semantics (stop in-flight sound, drop queued sounds too).
+    pub sounds: Option<SoundsLaneControl>,
+    pub bt_cmds: Option<mpsc::Sender<BtCommand>>,
+    pub music_tx: Option<std::sync::mpsc::SyncSender<MusicCommand>>,
+    /// Read-only view of the local music worker, used to remember whether a
+    /// track was playing before the trigger.
+    pub music_status: Option<MusicStatusProbe>,
+    pub history: Arc<Mutex<History>>,
+    /// Baseline "was music playing" for a chain of superseded turns. It is
+    /// written once by the first trigger and cleared only after a turn
+    /// finishes normally, so a second long_press cannot lose the restore
+    /// decision just because the first turn already paused AVRCP.
+    pub restore_play: Arc<Mutex<Option<bool>>>,
+    /// Same baseline for the local music queue (Pause → Play), kept across
+    /// superseded turns so a second long_press cannot lose it.
+    pub local_restore_play: Arc<Mutex<Option<bool>>>,
+}
+
+impl AssistantContext {
+    async fn pause_music(&self) -> AssistantPauseState {
+        let fallback = AssistantPauseState {
+            delivered: false,
+            was_playing: None,
+        };
+        let Some(bt) = &self.bt_cmds else {
+            return fallback;
+        };
+        let (tx, rx) = oneshot::channel();
+        if bt
+            .send(BtCommand::AssistantPause { reply: tx })
+            .await
+            .is_err()
+        {
+            return fallback;
+        }
+        match tokio::time::timeout(Duration::from_millis(1200), rx).await {
+            Ok(Ok(state)) => state,
+            _ => {
+                tracing::warn!("assistant AVRCP pause probe timed out");
+                fallback
+            }
+        }
+    }
+
+    async fn resume_music(&self, was_playing: bool) {
+        if !was_playing {
+            return;
+        }
+        if let Some(bt) = &self.bt_cmds {
+            let _ = tokio::time::timeout(
+                Duration::from_millis(1200),
+                bt.send(BtCommand::AssistantResume { was_playing }),
+            )
+            .await;
+        }
+    }
+
+    /// `Pause` keeps the decoder/queue position; `Stop` would reset it and
+    /// leave nothing to restore after the answer.
+    fn pause_music_lane(&self) {
+        if let Some(tx) = &self.music_tx {
+            let _ = tx.try_send(MusicCommand::Pause);
+        }
+    }
+
+    fn resume_music_lane(&self, was_playing: bool) {
+        if !was_playing {
+            return;
+        }
+        if let Some(tx) = &self.music_tx {
+            let _ = tx.try_send(MusicCommand::Play);
+            tracing::info!("assistant local music restored");
+        }
+    }
+
+    /// Stop the current UI sound and drop the old FIFO before TTS.
+    fn clear_sounds(&self) {
+        if let Some(sounds) = &self.sounds {
+            sounds.clear();
+        }
+    }
+
+    /// Reuse the stock trigger acknowledgement when the user may continue the
+    /// conversation without another `long_press`. The follow-up gap already
+    /// let SoundsLane consume the Clear marker from TTS.
+    fn show_listening_ack(&self) {
+        if let Some(anim) = &self.ack_anim {
+            self.led_manager
+                .run_animation(LedOwner::Assistant, anim.clone(), false, None);
+        } else {
+            tracing::warn!("assistant acknowledgement animation missing; LED stays dark");
+        }
+        if let Some(sounds) = &self.sounds {
+            sounds.play(SoundRequest::new(SND_LISTENING_START));
+        }
+        tracing::info!("assistant follow-up acknowledgement played");
+    }
+
+    /// Loop the stock thinking indicator while the LLM works. Calling another
+    /// Assistant LED run (answer/error) cancels this one through ownership.
+    fn show_thinking(&self) {
+        if let Some(anim) = &self.thinking_anim {
+            self.led_manager
+                .run_animation(LedOwner::Assistant, anim.clone(), true, None);
+            tracing::info!("assistant thinking LED started");
+        } else {
+            tracing::warn!("assistant thinking animation missing; LED keeps previous frame");
+        }
+    }
+
+    /// Hand the LEDs back to the RMS-driven listening animation. Used for
+    /// capture (trigger/follow-up) and for answer playback.
+    fn show_listening(&self, phase: &str) {
+        if let Some(anim) = &self.listening_anim {
+            self.led_manager
+                .run_dynamic(LedOwner::Assistant, anim.clone(), self.level.clone());
+            tracing::info!(phase = phase, "assistant RMS listening LED started");
+        } else {
+            tracing::warn!(
+                phase = phase,
+                "assistant listening animation missing; LED stays dark"
+            );
+        }
+    }
+
+    fn show_error(&self) {
+        if let Some(anim) = &self.error_anim {
+            self.led_manager
+                .run_animation(LedOwner::Assistant, anim.clone(), false, None);
+        }
+    }
+}
+
+fn blocking_error(e: JoinError) -> CapError {
+    CapError::other(format!("assistant worker failed: {e}"))
+}
+
+async fn transcribe(
+    client: &client::AssistantClient,
+    wav: Vec<u8>,
+    rate: u32,
+) -> CapResult<String> {
+    let worker = client.clone();
+    spawn_blocking(move || worker.transcribe(&wav, rate))
+        .await
+        .map_err(blocking_error)?
+}
+
+/// Resume only music that was playing before the trigger. A delivered Pause
+/// counts as "was playing" only when the target exposes no Status property
+/// (legacy MediaControl1). No AVRCP target at all means there is nothing to
+/// resume.
+fn should_resume(state: AssistantPauseState) -> bool {
+    match state.was_playing {
+        Some(playing) => playing,
+        None => state.delivered,
+    }
+}
+
+/// How a capture-and-answer cycle finished. Cancellation is an `Err` so the
+/// caller can still restore audio state in `run`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnEnd {
+    Answered,
+    NoSpeech,
+}
+
+/// One assistant session. It starts with the `long_press` turn and, while
+/// follow-up is enabled, immediately re-arms the microphone after each spoken
+/// answer. Silence ends the session gracefully. Audio state is always
+/// restored, even on failure or cancellation.
+pub async fn run(ctx: AssistantContext, cancel: Arc<AtomicBool>) -> CapResult<()> {
+    ctx.duck.store(true, Ordering::SeqCst);
+    let pause = ctx.pause_music().await;
+    // With no Status property (legacy MediaControl1) we trust a delivered
+    // Pause. When AVRCP was unavailable there is nothing to resume. Keep the
+    // decision across superseded turns: a second trigger sees "paused" only
+    // because this turn already paused it.
+    let restore_play = {
+        let mut baseline = ctx.restore_play.lock().unwrap_or_else(|e| e.into_inner());
+        *baseline.get_or_insert(should_resume(pause))
+    };
+    // Only a lane that was feeding PCM before the trigger may be resumed.
+    // A missing probe (lane unavailable) means there is nothing local to
+    // restore. `playing()` is answered between playback chunks as well, so
+    // this stays correct while a track is active.
+    let local_playing = ctx.music_status.as_ref().is_some_and(|p| p.playing());
+    let restore_local_play = {
+        let mut baseline = ctx
+            .local_restore_play
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *baseline.get_or_insert(local_playing)
+    };
+    ctx.pause_music_lane();
+
+    let mut turn = 0u32;
+    let mut result: CapResult<()> = Ok(());
+    loop {
+        let followup = turn > 0;
+        match conversation(&ctx, &cancel, followup).await {
+            Ok(TurnEnd::Answered) => {}
+            Ok(TurnEnd::NoSpeech) => {
+                if followup {
+                    tracing::info!("assistant follow-up ended on silence");
+                } else {
+                    result = Err(CapError::Other("no speech detected".into()));
+                }
+                break;
+            }
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
+        }
+        if !ctx.cfg.assistant_followup || cancel.load(Ordering::SeqCst) {
+            break;
+        }
+        ctx.level.store(0, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(ctx.cfg.assistant_followup_gap_ms)).await;
+        if cancel.load(Ordering::SeqCst) {
+            result = Err(CapError::Other("assistant cancelled".into()));
+            break;
+        }
+        // The user may talk again now: give the same LED and sound ack as a
+        // fresh long_press before the follow-up recorder starts.
+        ctx.show_listening_ack();
+        tracing::info!("assistant follow-up listening re-armed");
+        turn += 1;
+    }
+
+    // Restore in a fixed order: unhide A2DP PCM, then let the phone play.
+    ctx.level.store(0, Ordering::SeqCst);
+    ctx.led_manager.clear_owner(LedOwner::Assistant);
+    ctx.duck.store(false, Ordering::SeqCst);
+    ctx.resume_music(restore_play).await;
+    ctx.resume_music_lane(restore_local_play);
+    *ctx.restore_play.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ctx.local_restore_play
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+
+    match &result {
+        Ok(()) => {}
+        Err(e) if cancel.load(Ordering::SeqCst) => {
+            tracing::debug!(error = %e, "assistant turn superseded by a new trigger");
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "assistant turn failed");
+            ctx.show_error();
+        }
+    }
+    result
+}
+
+async fn conversation(
+    ctx: &AssistantContext,
+    cancel: &Arc<AtomicBool>,
+    followup: bool,
+) -> CapResult<TurnEnd> {
+    let cfg = ctx.cfg.clone();
+    let level = ctx.level.clone();
+    let capture_cancel = cancel.clone();
+    let capturing = spawn_blocking(move || audio::capture(&cfg, &level, &capture_cancel));
+
+    // Both a fresh trigger and a follow-up re-arm play the stock
+    // `listening_start` acknowledgement first. Keep it visible briefly before
+    // the RMS animation takes over; capture already runs in parallel, so no
+    // words are lost during the hand-off.
+    tokio::time::sleep(Duration::from_millis(LED_ACK_DELAY_MS)).await;
+    if !cancel.load(Ordering::SeqCst) {
+        ctx.show_listening(if followup { "follow-up" } else { "trigger" });
+    }
+
+    let captured = capturing.await.map_err(blocking_error)??;
+    let mut samples = match captured {
+        audio::CaptureOutcome::Captured(samples) => samples,
+        audio::CaptureOutcome::NoSpeech => {
+            // Silence after an answer is a normal end of the follow-up window,
+            // not an error deserving listening_error animation.
+            return if followup {
+                Ok(TurnEnd::NoSpeech)
+            } else {
+                Err(CapError::Other("no speech detected".into()))
+            };
+        }
+        audio::CaptureOutcome::Cancelled => {
+            return Err(CapError::Other("assistant cancelled".into()))
+        }
+    };
+    let peak = samples
+        .iter()
+        .map(|s| s.unsigned_abs() as u32)
+        .max()
+        .unwrap_or(0);
+    tracing::info!(
+        samples = samples.len(),
+        duration_ms = samples.len() as u64 * 1000 / 16_000,
+        rms = audio::rms(&samples),
+        peak,
+        "assistant capture summary"
+    );
+    // A capture taken before the mic keeper has fully warmed the ALSA source
+    // can be 4-5x quieter than normal. Lift only quiet material; already-hot
+    // speech (including the successful ~28k peak case) is left untouched.
+    let gain = if peak > 0 && peak < 12_000 {
+        (24_000.0 / peak as f64).clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
+    if gain > 1.05 {
+        for sample in &mut samples {
+            let lifted = (*sample as f64 * gain).round();
+            *sample = lifted.clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+        }
+        tracing::info!(gain, "assistant capture gain applied");
+    }
+    ensure_active(cancel)?;
+
+    // Silent ring while the network works.
+    ctx.level.store(0, Ordering::SeqCst);
+    let client = client::AssistantClient::new(ctx.cfg.clone(), ctx.keys.clone());
+
+    let wav = wav::encode_wav(&samples, 16_000);
+    let transcript = transcribe(&client, wav, 16_000).await?;
+    // Log even an empty transcript: it is the only way to tell "Deepgram
+    // returned no text" apart from a capture that never opened VAD.
+    tracing::info!(transcript = %transcript, "assistant STT result");
+    if transcript.is_empty() {
+        return Err(CapError::Other("empty transcript".into()));
+    }
+    ensure_active(cancel)?;
+
+    // From here until the answer text exists, show the stock looped thinking
+    // indicator instead of a silent/dark mic animation.
+    ctx.show_thinking();
+
+    let system_prompt = load_system_prompt(&ctx.cfg);
+    let messages = {
+        let mut history = ctx.history.lock().unwrap_or_else(|e| e.into_inner());
+        history.maybe_reset();
+        history.note_activity();
+        history.messages_with_current(&system_prompt, &transcript)
+    };
+    let client_llm = client.clone();
+    let answer = spawn_blocking(move || client_llm.complete(&messages))
+        .await
+        .map_err(blocking_error)??;
+    let answer = answer.trim().to_string();
+    if answer.is_empty() {
+        return Err(CapError::Other("empty LLM answer".into()));
+    }
+    {
+        let mut history = ctx.history.lock().unwrap_or_else(|e| e.into_inner());
+        history.add_exchange(&transcript, &answer);
+    }
+    ensure_active(cancel)?;
+
+    // Answer text exists: stop the thinking loop and drive `listening.json`
+    // from the TTS PCM for the rest of the spoken reply.
+    ctx.show_listening("answer");
+
+    // The answer owns the speaker: drop every queued UI sound first.
+    ctx.clear_sounds();
+    ctx.level.store(0, Ordering::SeqCst);
+    let client_tts = client.clone();
+    let mp3 = spawn_blocking(move || client_tts.synthesize(&answer))
+        .await
+        .map_err(blocking_error)??;
+    ensure_active(cancel)?;
+
+    let cfg = ctx.cfg.clone();
+    let level = ctx.level.clone();
+    let tts_cancel = cancel.clone();
+    spawn_blocking(move || audio::play_answer(&cfg, &mp3, &level, &tts_cancel))
+        .await
+        .map_err(blocking_error)??;
+    Ok(TurnEnd::Answered)
+}
+
+fn ensure_active(cancel: &AtomicBool) -> CapResult<()> {
+    if cancel.load(Ordering::SeqCst) {
+        Err(CapError::Other("assistant cancelled".into()))
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::music::MusicStatus;
+    use std::path::PathBuf;
+
+    fn cfg_with_prompt(path: PathBuf) -> Config {
+        Config {
+            assistant_prompt_file: path,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn resumes_only_music_that_was_playing() {
+        assert!(should_resume(AssistantPauseState {
+            delivered: true,
+            was_playing: Some(true),
+        }));
+        assert!(!should_resume(AssistantPauseState {
+            delivered: true,
+            was_playing: Some(false),
+        }));
+        // Legacy target: no Status, but Pause reached it.
+        assert!(should_resume(AssistantPauseState {
+            delivered: true,
+            was_playing: None,
+        }));
+        // No AVRCP target: there is nothing on the BT lane to resume.
+        assert!(!should_resume(AssistantPauseState {
+            delivered: false,
+            was_playing: None,
+        }));
+    }
+
+    #[test]
+    fn resumes_only_local_music_that_was_playing() {
+        assert!(MusicStatus {
+            playing: true,
+            paused: false,
+        }
+        .is_playing());
+        assert!(!MusicStatus {
+            playing: true,
+            paused: true,
+        }
+        .is_playing());
+        assert!(!MusicStatus::default().is_playing());
+    }
+
+    #[test]
+    fn system_prompt_forbids_digits_in_english() {
+        assert!(SYSTEM_PROMPT.contains("without digits"));
+        assert!(SYSTEM_PROMPT.contains("in English"));
+    }
+
+    #[test]
+    fn load_system_prompt_rereads_edited_file() {
+        let dir = std::env::temp_dir().join(format!("capsula-prompt-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prompt.txt");
+        let cfg = cfg_with_prompt(path.clone());
+
+        std::fs::write(&path, "  First prompt\n").unwrap();
+        assert_eq!(load_system_prompt(&cfg), "First prompt");
+        // Editing the file must take effect on the next turn without restart.
+        std::fs::write(&path, "Second prompt\n").unwrap();
+        assert_eq!(load_system_prompt(&cfg), "Second prompt");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_system_prompt_falls_back_for_bad_files() {
+        let dir =
+            std::env::temp_dir().join(format!("capsula-prompt-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = cfg_with_prompt(dir.join("missing.txt"));
+        assert_eq!(load_system_prompt(&missing), SYSTEM_PROMPT);
+
+        let path = dir.join("prompt.txt");
+        let cfg = cfg_with_prompt(path.clone());
+        std::fs::write(&path, " \n\t").unwrap();
+        assert_eq!(load_system_prompt(&cfg), SYSTEM_PROMPT);
+
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        assert_eq!(load_system_prompt(&cfg), SYSTEM_PROMPT);
+
+        std::fs::write(&path, vec![b'x'; MAX_SYSTEM_PROMPT_BYTES + 1]).unwrap();
+        assert_eq!(load_system_prompt(&cfg), SYSTEM_PROMPT);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
