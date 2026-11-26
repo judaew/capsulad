@@ -62,7 +62,7 @@ voice-agent does not start; the 5 s delay goes away with it.
 
 The build runs on an x86_64 host (plain `cargo build` and tests also work) or
 in a Nix dev-shell. Target: AArch64 with glibc 2.33. `rust-toolchain.toml` pins
-Rust 1.85.0 with `rustfmt`, `clippy`, and the `aarch64-unknown-linux-gnu` target,
+Rust 1.100.0 with `rustfmt`, `clippy`, and the `aarch64-unknown-linux-gnu` target,
 so rustup selects the same toolchain on every host.
 
 ```sh

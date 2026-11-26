@@ -2,7 +2,7 @@
 name = "capsulad"
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.100.0"
 description = "Rust replacement for the local control plane of Capsula Large (capsulad + CLI tools)"
 license = "MIT"
 authors = ["capsula project"]

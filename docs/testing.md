@@ -94,7 +94,7 @@ Opus goes through the pure-Rust `symphonia-opus`; there is no alternative C
 backend, and decoding correctness was confirmed by a manual run on the
 speaker.
 
-The toolchain is pinned in `rust-toolchain.toml`: Rust 1.85.0 with `rustfmt`,
+The toolchain is pinned in `rust-toolchain.toml`: Rust 1.100.0 with `rustfmt`,
 `clippy`, and the `aarch64-unknown-linux-gnu` target. rustup installs it on the
 first cargo invocation, so no manual `rustup target add` is needed.
 
