@@ -45,18 +45,24 @@ pub const A2DP_SINK_UUID: &str = "0000110b-0000-1000-8000-00805f9b34fb";
 /// D-Bus object path of our endpoint (registered via `Media1.RegisterEndpoint`).
 pub const ENDPOINT_PATH: &str = "/org/capsula/A2dpAacSink";
 
+/// A2DP encodes the bit rate as a 23-bit field in bits per second.
+const AAC_BITRATE_MASK: u32 = 0x7f_ffff;
+/// Largest whole kbps value that fits in the bit-rate field.
+pub const AAC_MAX_BITRATE_KBPS: u32 = AAC_BITRATE_MASK / 1000;
+
 /// Capabilities blob (BlueZ `a2dp_aac_t`, little-endian bitfields):
-/// MPEG-4 + MPEG-2 AAC-LC; 44.1 + 48 kHz; stereo + mono; VBR, no bitrate ceiling.
+/// MPEG-4 + MPEG-2 AAC-LC; 44.1 + 48 kHz; stereo + mono; VBR with a
+/// configurable maximum peak bit rate (`0` = bit rate unknown).
 ///
 /// byte0 = object type 0xc0; byte1 = frequency1; byte2 = frequency2 | channels;
 /// byte3 = vbr | bitrate1; bytes4..5 = bitrate2/3.
-pub fn aac_capabilities() -> [u8; 6] {
+pub fn aac_capabilities(max_bitrate_kbps: u32) -> [u8; 6] {
     encode_aac_config(
         AAC_OBJECT_TYPE_MPEG2_AAC_LC | AAC_OBJECT_TYPE_MPEG4_AAC_LC,
         AAC_FREQ_44100 | AAC_FREQ_48000,
         AAC_CHANNELS_MONO | AAC_CHANNELS_STEREO,
         true,
-        0,
+        aac_bitrate_bps(max_bitrate_kbps),
     )
 }
 
@@ -88,6 +94,20 @@ fn aac_bitrate(caps: &[u8]) -> u32 {
     (((caps[3] & 0x7f) as u32) << 16) | ((caps[4] as u32) << 8) | caps[5] as u32
 }
 
+fn aac_bitrate_bps(kbps: u32) -> u32 {
+    kbps.saturating_mul(1000).min(AAC_BITRATE_MASK)
+}
+
+/// Both sides advertise a maximum peak rate; `0` means the rate is unknown.
+/// A known value on either side becomes the ceiling for the configuration.
+fn aac_selected_bitrate(peer_bps: u32, local_bps: u32) -> u32 {
+    match (peer_bps, local_bps) {
+        (0, local) => local,
+        (peer, 0) => peer,
+        (peer, local) => peer.min(local),
+    }
+}
+
 fn encode_aac_config(object: u8, freq: u16, channels: u8, vbr: bool, bitrate: u32) -> [u8; 6] {
     let frequency1 = ((freq >> 4) & 0xff) as u8;
     let frequency2 = (freq & 0x0f) as u8;
@@ -107,23 +127,21 @@ fn encode_aac_config(object: u8, freq: u16, channels: u8, vbr: bool, bitrate: u3
 /// peer's. Phones usually send us our own MPEG-4 blob; Windows/laptop sources
 /// commonly advertise only MPEG-2 AAC-LC (`0x80`), which we decode just as well
 /// because AAC-LC is the same core codec in both versions of MPEG.
-pub fn select_configuration(peer: &[u8]) -> Vec<u8> {
-    let caps = aac_capabilities();
+pub fn select_configuration(peer: &[u8], max_bitrate_kbps: u32) -> Vec<u8> {
+    let caps = aac_capabilities(max_bitrate_kbps);
     if peer.len() < 6 {
         // Some stacks truncate trailing zero bitrate bytes; pad them so the
         // intersection still works.
         let mut padded = peer.to_vec();
         padded.resize(6, 0);
-        return select_configuration(&padded);
+        return select_configuration(&padded, max_bitrate_kbps);
     }
 
     let object = peer[0] & caps[0];
     let freq = aac_frequency(peer) & aac_frequency(&caps);
     let channels = aac_channels(peer) & aac_channels(&caps);
     let vbr = aac_vbr(peer) && aac_vbr(&caps);
-    // Respect the peer's bitrate ceiling when it advertises one; zero means
-    // VBR with no ceiling, which is what we advertise ourselves.
-    let bitrate = aac_bitrate(peer);
+    let bitrate = aac_selected_bitrate(aac_bitrate(peer), aac_bitrate(&caps));
 
     tracing::debug!(
         peer_object = peer[0],
@@ -924,7 +942,7 @@ mod tests {
 
     #[test]
     fn capabilities_are_six_bytes_aac_lc() {
-        let c = aac_capabilities();
+        let c = aac_capabilities(240);
         assert_eq!(c.len(), 6);
         assert_eq!(
             c[0],
@@ -933,24 +951,44 @@ mod tests {
         assert_eq!(aac_frequency(&c), AAC_FREQ_44100 | AAC_FREQ_48000);
         assert_eq!(aac_channels(&c), AAC_CHANNELS_MONO | AAC_CHANNELS_STEREO);
         assert!(aac_vbr(&c));
-        assert_eq!(aac_bitrate(&c), 0);
+        assert_eq!(aac_bitrate(&c), 240_000);
+        assert_eq!(aac_bitrate(&aac_capabilities(0)), 0);
     }
 
     #[test]
     fn select_configuration_keeps_our_own_caps() {
-        let caps = aac_capabilities();
-        assert_eq!(select_configuration(&caps), caps.to_vec());
+        let caps = aac_capabilities(240);
+        assert_eq!(select_configuration(&caps, 240), caps.to_vec());
     }
 
     #[test]
     fn select_configuration_accepts_mpeg2_only_source() {
         // Laptop/Windows A2DP source advertises only MPEG-2 AAC-LC (0x80),
-        // 44.1 kHz, stereo, VBR with a 256 kbit/s ceiling.
+        // 44.1 kHz, stereo, VBR with a 256 kbit/s ceiling. Our configured
+        // ceiling is lower, so the selected configuration uses 240 kbit/s.
         let peer = [0x80, 0x01, 0x04, 0x83, 0xe8];
         assert_eq!(
-            select_configuration(&peer),
-            vec![0x80, 0x01, 0x04, 0x83, 0xe8, 0x00]
+            select_configuration(&peer, 240),
+            vec![0x80, 0x01, 0x04, 0x83, 0xa9, 0x80]
         );
+    }
+
+    #[test]
+    fn select_configuration_respects_lower_peer_bitrate() {
+        // Sources that advertise a lower rate (128 kbit/s here) keep it.
+        let peer = [0xc0, 0x01, 0x04, 0x81, 0xf4, 0x00];
+        assert_eq!(select_configuration(&peer, 240), peer.to_vec());
+    }
+
+    #[test]
+    fn select_configuration_fills_unknown_bitrate() {
+        // A zero bit-rate field means "unknown", not an unlimited ceiling.
+        let peer = [0xc0, 0x01, 0x04, 0x80, 0x00, 0x00];
+        assert_eq!(
+            select_configuration(&peer, 240),
+            vec![0xc0, 0x01, 0x04, 0x83, 0xa9, 0x80]
+        );
+        assert_eq!(select_configuration(&peer, 0), peer.to_vec());
     }
 
     #[test]

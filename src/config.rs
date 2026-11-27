@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::audio::a2dp::AAC_MAX_BITRATE_KBPS;
 use crate::error::{CapError, CapResult};
 
 /// All runtime-tunable knobs. Field order mirrors the spec 8.4 table.
@@ -64,6 +65,9 @@ pub struct Config {
     pub bt_auto_power: bool,
     pub asset_dir: PathBuf,
     pub data_dir: PathBuf,
+    /// Maximum AAC bit rate advertised to A2DP sources (kbps).
+    /// 0 means the bit rate is unknown (no explicit ceiling).
+    pub a2dp_aac_max_bitrate_kbps: u32,
     /// PulseAudio playback buffering for the A2DP AAC stream (milliseconds).
     pub a2dp_pa_tlength_ms: u32,
     pub a2dp_pa_prebuf_ms: u32,
@@ -139,6 +143,9 @@ impl Default for Config {
             bt_auto_power: true,
             asset_dir: PathBuf::from("/usr/share/voice-agent"),
             data_dir: PathBuf::from("/data/capsula"),
+            // Apple lists a concrete AAC bit rate for iOS devices instead of
+            // leaving the A2DP field at 0; 240 kbps is our matching default.
+            a2dp_aac_max_bitrate_kbps: 240,
             // Device-verified 2026-11-23: enough headroom for BT jitter.
             a2dp_pa_tlength_ms: 160,
             a2dp_pa_prebuf_ms: 80,
@@ -206,6 +213,10 @@ impl fmt::Display for Config {
         put!("CAPSULA_BT_AUTO_POWER", u8::from(self.bt_auto_power));
         put!("CAPSULA_ASSET_DIR", self.asset_dir.display());
         put!("CAPSULA_DATA_DIR", self.data_dir.display());
+        put!(
+            "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS",
+            self.a2dp_aac_max_bitrate_kbps
+        );
         put!("CAPSULA_A2DP_PA_TLENGTH_MS", self.a2dp_pa_tlength_ms);
         put!("CAPSULA_A2DP_PA_PREBUF_MS", self.a2dp_pa_prebuf_ms);
         put!("CAPSULA_A2DP_PA_MINREQ_MS", self.a2dp_pa_minreq_ms);
@@ -347,6 +358,7 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         "CAPSULA_BT_AUTO_POWER" => cfg.bt_auto_power = parse_bool01(key, v)?,
         "CAPSULA_ASSET_DIR" => cfg.asset_dir = PathBuf::from(v),
         "CAPSULA_DATA_DIR" => cfg.data_dir = PathBuf::from(v),
+        "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS" => cfg.a2dp_aac_max_bitrate_kbps = parse_u32(key, v)?,
         "CAPSULA_A2DP_PA_TLENGTH_MS" => cfg.a2dp_pa_tlength_ms = parse_u32(key, v)?,
         "CAPSULA_A2DP_PA_PREBUF_MS" => cfg.a2dp_pa_prebuf_ms = parse_u32(key, v)?,
         "CAPSULA_A2DP_PA_MINREQ_MS" => cfg.a2dp_pa_minreq_ms = parse_u32(key, v)?,
@@ -453,6 +465,11 @@ impl Config {
         }
         if self.long_ms < self.tap_ms {
             return Err(CapError::Config("LONG_MS must be >= TAP_MS".into()));
+        }
+        if self.a2dp_aac_max_bitrate_kbps > AAC_MAX_BITRATE_KBPS {
+            return Err(CapError::Config(format!(
+                "A2DP_AAC_MAX_BITRATE_KBPS out of 0..{AAC_MAX_BITRATE_KBPS}"
+            )));
         }
         if self.a2dp_pa_tlength_ms == 0
             || self.a2dp_pa_prebuf_ms == 0
@@ -595,6 +612,7 @@ mod tests {
             cfg.config_file,
             PathBuf::from("/data/capsula/config/capsulad.conf")
         );
+        assert_eq!(cfg.a2dp_aac_max_bitrate_kbps, 240);
         assert_eq!(cfg.a2dp_pa_tlength_ms, 160);
         assert_eq!(cfg.a2dp_pa_prebuf_ms, 80);
         assert_eq!(cfg.a2dp_pa_minreq_ms, 40);
@@ -686,6 +704,27 @@ mod tests {
     fn invalid_values_rejected() {
         let mut cfg = Config::default();
         assert!(apply_key(&mut cfg, "CAPSULA_SYS_VOLUME_DEFAULT", "150", "test").is_ok());
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn aac_max_bitrate_is_parsed_and_bounded() {
+        let mut cfg = Config::default();
+        apply_key(&mut cfg, "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS", "320", "test").unwrap();
+        assert_eq!(cfg.a2dp_aac_max_bitrate_kbps, 320);
+        cfg.validate().unwrap();
+
+        apply_key(&mut cfg, "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS", "0", "test").unwrap();
+        assert_eq!(cfg.a2dp_aac_max_bitrate_kbps, 0);
+        cfg.validate().unwrap();
+
+        apply_key(
+            &mut cfg,
+            "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS",
+            &format!("{}", AAC_MAX_BITRATE_KBPS + 1),
+            "test",
+        )
+        .unwrap();
         assert!(cfg.validate().is_err());
     }
 

@@ -47,11 +47,24 @@ The endpoint advertises AAC-LC with the following parameters:
 
 - `object_type = 0x40 | 0x80`;
 - sample rate: 44.1 or 48 kHz;
-- channels: mono or stereo.
+- channels: mono or stereo;
+- VBR with an explicit maximum peak bit rate of 240 kbit/s by default.
+
+The bit rate is a 23-bit field in bits per second; `0` means the rate is
+unknown. Apple's Bluetooth accessory guidelines likewise give a concrete AAC
+bit rate for iOS devices (264630 bps) instead of leaving the field at `0`.
+
+| Key                                 | Purpose                                      |
+|-------------------------------------|----------------------------------------------|
+| `CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS` | Maximum AAC bit rate in kbps (`0` = unknown) |
+
+The key is config-file only: an environment variable with the same name is
+not read.
 
 Endpoint capabilities are intersected with the source capabilities:
 
-1. `SelectConfiguration` returns a common configuration.
+1. `SelectConfiguration` returns a common configuration, capped at our
+   configured bit rate when the source advertises a higher one.
 2. `SetConfiguration` initiates acquisition of the audio transport through
    `TryAcquire`.
 

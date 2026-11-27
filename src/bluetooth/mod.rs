@@ -545,7 +545,13 @@ impl BluezService {
                 }
             }
         });
-        a2dp::register(&conn, endpoint_tx, &adapter_path).await?;
+        a2dp::register(
+            &conn,
+            endpoint_tx,
+            &adapter_path,
+            self.cfg.a2dp_aac_max_bitrate_kbps,
+        )
+        .await?;
 
         // 6. Initial device snapshot (spec 14.6 steps 2-3).
         let om = zbus::fdo::ObjectManagerProxy::builder(&conn)

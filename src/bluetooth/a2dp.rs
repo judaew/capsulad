@@ -24,11 +24,15 @@ pub enum EndpointEvent {
 
 pub struct A2dpEndpoint {
     events: mpsc::UnboundedSender<EndpointEvent>,
+    max_bitrate_kbps: u32,
 }
 
 impl A2dpEndpoint {
-    pub fn new(events: mpsc::UnboundedSender<EndpointEvent>) -> Self {
-        A2dpEndpoint { events }
+    pub fn new(events: mpsc::UnboundedSender<EndpointEvent>, max_bitrate_kbps: u32) -> Self {
+        A2dpEndpoint {
+            events,
+            max_bitrate_kbps,
+        }
     }
 }
 
@@ -46,12 +50,12 @@ impl A2dpEndpoint {
 
     #[zbus(property)]
     fn capabilities(&self) -> Vec<u8> {
-        aac_capabilities().to_vec()
+        aac_capabilities(self.max_bitrate_kbps).to_vec()
     }
 
     /// BlueZ asks us to pick a configuration from the peer's capabilities.
     fn select_configuration(&self, capabilities: Vec<u8>) -> zbus::fdo::Result<Vec<u8>> {
-        Ok(select_configuration(&capabilities))
+        Ok(select_configuration(&capabilities, self.max_bitrate_kbps))
     }
 
     /// Called when the phone/BlueZ commits a transport to our endpoint. The
@@ -99,13 +103,14 @@ pub async fn register(
     conn: &zbus::Connection,
     events: mpsc::UnboundedSender<EndpointEvent>,
     adapter_path: &str,
+    max_bitrate_kbps: u32,
 ) -> zbus::Result<()> {
     let path = ObjectPath::from_static_str(ENDPOINT_PATH)?;
     // Expose the interface as well: BlueZ reads UUID/Codec/Capabilities from
     // RegisterEndpoint properties, but exposing them makes introspection and
     // debugging (`busctl introspect`) much easier.
     conn.object_server()
-        .at(path.clone(), A2dpEndpoint::new(events))
+        .at(path.clone(), A2dpEndpoint::new(events, max_bitrate_kbps))
         .await?;
 
     let media = Media1Proxy::builder(conn)
@@ -118,13 +123,17 @@ pub async fn register(
         OwnedVariant::from(zbus::Str::from(A2DP_SINK_UUID)),
     );
     props.insert("Codec".to_string(), OwnedVariant::from(AAC_CODEC_ID));
-    let capabilities = aac_capabilities();
+    let capabilities = aac_capabilities(max_bitrate_kbps);
     props.insert(
         "Capabilities".to_string(),
         OwnedVariant::try_from(zbus::Array::from(&capabilities[..]))?,
     );
     media.register_endpoint(path, props).await?;
-    tracing::info!(path = ENDPOINT_PATH, "A2DP AAC endpoint registered");
+    tracing::info!(
+        path = ENDPOINT_PATH,
+        max_bitrate_kbps,
+        "A2DP AAC endpoint registered"
+    );
     Ok(())
 }
 
