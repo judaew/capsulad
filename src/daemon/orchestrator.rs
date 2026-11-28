@@ -685,6 +685,13 @@ impl Orchestrator {
                 tracing::debug!(db, pct, "AirPlay volume");
                 self.volume.current = pct;
                 apply_pulse_volume(self.volume.current, &mut self.volume.pactl_available).await;
+                if self.volume.current == 0 {
+                    self.play_anim(LedOwner::Volume, "volume_mute", false, None);
+                } else {
+                    self.show_volume_frame(self.volume.current);
+                }
+                self.led_manager
+                    .off_after(LedOwner::Volume, self.cfg.volume_led_off_ms);
             }
             AirplayEvent::Error(msg) => {
                 tracing::warn!(error = %msg, "AirPlay error");
@@ -767,6 +774,13 @@ impl Orchestrator {
                 tracing::info!(pct, "BT absolute volume");
                 self.volume.current = pct.clamp(0, 100);
                 apply_pulse_volume(self.volume.current, &mut self.volume.pactl_available).await;
+                if self.volume.current == 0 {
+                    self.play_anim(LedOwner::Volume, "volume_mute", false, None);
+                } else {
+                    self.show_volume_frame(self.volume.current);
+                }
+                self.led_manager
+                    .off_after(LedOwner::Volume, self.cfg.volume_led_off_ms);
             }
             BtEvent::AvrcpResult { command, delivered } => {
                 if !delivered {
