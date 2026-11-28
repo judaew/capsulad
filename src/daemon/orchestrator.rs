@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::anim::timeline;
 use crate::assistant::{self, AssistantContext, AssistantKeys, History};
+use crate::audio::airplay::{self, AirplayEvent, AirplayService};
 use crate::bluetooth::avrcp::AvrcpCommand;
 use crate::bluetooth::{BluezService, BtCommand, BtEvent};
 use crate::config::Config;
@@ -134,6 +135,10 @@ pub struct Orchestrator {
     /// are dropped before they reach the daemon bus.
     active_touch_generation: Arc<AtomicU64>,
     bt_cmds: Option<mpsc::Sender<BtCommand>>,
+
+    // AirPlay 1 (RAOP) receiver.
+    airplay: Option<AirplayService>,
+    airplay_connected: bool,
 
     // Voice assistant (long_press). Keys live only in assistant.env.
     assistant_keys: Option<Arc<AssistantKeys>>,
@@ -294,6 +299,8 @@ impl Orchestrator {
             active_touch_generation,
             bt_cmds: None,
             led_notify_rx: Some(notify_rx),
+            airplay: None,
+            airplay_connected: false,
             assistant_keys,
             assistant_ctx: None,
             assistant_history,
@@ -323,6 +330,27 @@ impl Orchestrator {
                 self.assistant_duck.clone(),
             );
             tokio::spawn(service.run());
+        }
+
+        // AirPlay 1 (RAOP) receiver.
+        if self.cfg.airplay_enabled {
+            let (ap_tx, mut ap_rx) = mpsc::channel::<AirplayEvent>(64);
+            match AirplayService::start(self.cfg.clone(), ap_tx, self.assistant_duck.clone()).await {
+                Ok(service) => {
+                    self.airplay = Some(service);
+                    let events = self.events_tx.clone();
+                    tokio::spawn(async move {
+                        while let Some(ev) = ap_rx.recv().await {
+                            if events.send(DaemonEvent::Airplay(ev)).await.is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "AirPlay receiver unavailable");
+                }
+            }
         }
 
         // Assistant task context is complete only once the BT command channel
@@ -399,6 +427,7 @@ impl Orchestrator {
             DaemonEvent::Gesture(g) => self.on_gesture(g).await,
             DaemonEvent::MicSwitch(m) => self.on_mic(m).await,
             DaemonEvent::Bluetooth(b) => self.on_bt(b).await,
+            DaemonEvent::Airplay(a) => self.on_airplay(a).await,
             DaemonEvent::Led(n) => {
                 tracing::debug!(?n, "led notify");
                 // `BT_intro` plays once; only after it releases the LEDs may
@@ -641,6 +670,28 @@ impl Orchestrator {
         }
     }
 
+    async fn on_airplay(&mut self, ev: AirplayEvent) {
+        match ev {
+            AirplayEvent::ClientConnected { addr } => {
+                tracing::info!(%addr, "AirPlay client connected");
+                self.airplay_connected = true;
+            }
+            AirplayEvent::ClientDisconnected { addr } => {
+                tracing::info!(%addr, "AirPlay client disconnected");
+                self.airplay_connected = false;
+            }
+            AirplayEvent::VolumeDb(db) => {
+                let pct = airplay::volume_db_to_pct(db);
+                tracing::debug!(db, pct, "AirPlay volume");
+                self.volume.current = pct;
+                apply_pulse_volume(self.volume.current, &mut self.volume.pactl_available).await;
+            }
+            AirplayEvent::Error(msg) => {
+                tracing::warn!(error = %msg, "AirPlay error");
+            }
+        }
+    }
+
     // ------------------------------- mic ---------------------------------
 
     async fn on_mic(&mut self, ev: crate::touch::mic::MicSwitchEvent) {
@@ -872,6 +923,9 @@ impl Orchestrator {
         if let Some(bt) = &self.bt_cmds {
             let _ = tokio::time::timeout(Duration::from_millis(1500), bt.send(BtCommand::Shutdown))
                 .await;
+        }
+        if let Some(ap) = self.airplay.take() {
+            let _ = tokio::time::timeout(Duration::from_millis(1500), ap.stop()).await;
         }
         // Music volume stays in memory; sys_volume lives in its own file and
         // is owned by the operator, so nothing to persist here.

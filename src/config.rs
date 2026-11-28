@@ -72,6 +72,13 @@ pub struct Config {
     pub a2dp_pa_tlength_ms: u32,
     pub a2dp_pa_prebuf_ms: u32,
     pub a2dp_pa_minreq_ms: u32,
+    /// AirPlay 1 (RAOP) receiver.
+    pub airplay_enabled: bool,
+    pub airplay_name: String,
+    pub airplay_port: u16,
+    pub airplay_pa_tlength_ms: u32,
+    pub airplay_pa_prebuf_ms: u32,
+    pub airplay_pa_minreq_ms: u32,
     pub lib_pulse_simple: String,
     pub lib_pulse: String,
     pub config_file: PathBuf,
@@ -146,10 +153,15 @@ impl Default for Config {
             // Apple lists a concrete AAC bit rate for iOS devices instead of
             // leaving the A2DP field at 0; 240 kbps is our matching default.
             a2dp_aac_max_bitrate_kbps: 240,
-            // Device-verified 2026-11-23: enough headroom for BT jitter.
             a2dp_pa_tlength_ms: 160,
             a2dp_pa_prebuf_ms: 80,
             a2dp_pa_minreq_ms: 40,
+            airplay_enabled: true,
+            airplay_name: "Capsula".into(),
+            airplay_port: 5000,
+            airplay_pa_tlength_ms: 120,
+            airplay_pa_prebuf_ms: 60,
+            airplay_pa_minreq_ms: 20,
             lib_pulse_simple: "libpulse-simple.so.0".into(),
             lib_pulse: "libpulse.so.0".into(),
             config_file: PathBuf::from("/data/capsula/config/capsulad.conf"),
@@ -220,6 +232,21 @@ impl fmt::Display for Config {
         put!("CAPSULA_A2DP_PA_TLENGTH_MS", self.a2dp_pa_tlength_ms);
         put!("CAPSULA_A2DP_PA_PREBUF_MS", self.a2dp_pa_prebuf_ms);
         put!("CAPSULA_A2DP_PA_MINREQ_MS", self.a2dp_pa_minreq_ms);
+        put!("CAPSULA_AIRPLAY_ENABLED", u8::from(self.airplay_enabled));
+        put!("CAPSULA_AIRPLAY_NAME", &self.airplay_name);
+        put!("CAPSULA_AIRPLAY_PORT", self.airplay_port);
+        put!(
+            "CAPSULA_AIRPLAY_PA_TLENGTH_MS",
+            self.airplay_pa_tlength_ms
+        );
+        put!(
+            "CAPSULA_AIRPLAY_PA_PREBUF_MS",
+            self.airplay_pa_prebuf_ms
+        );
+        put!(
+            "CAPSULA_AIRPLAY_PA_MINREQ_MS",
+            self.airplay_pa_minreq_ms
+        );
         put!("CAPSULA_LIB_PULSE_SIMPLE", &self.lib_pulse_simple);
         put!("CAPSULA_LIB_PULSE", &self.lib_pulse);
         put!(
@@ -314,6 +341,10 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         let n = parse_u64(key, v)?;
         u32::try_from(n).map_err(|_| format!("{key}: value out of u32 range"))
     }
+    fn parse_u16(key: &str, v: &str) -> Result<u16, String> {
+        let n = parse_u64(key, v)?;
+        u16::try_from(n).map_err(|_| format!("{key}: value out of u16 range"))
+    }
     fn parse_usize(key: &str, v: &str) -> Result<usize, String> {
         let n = parse_u64(key, v)?;
         usize::try_from(n).map_err(|_| format!("{key}: value out of usize range"))
@@ -362,6 +393,12 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         "CAPSULA_A2DP_PA_TLENGTH_MS" => cfg.a2dp_pa_tlength_ms = parse_u32(key, v)?,
         "CAPSULA_A2DP_PA_PREBUF_MS" => cfg.a2dp_pa_prebuf_ms = parse_u32(key, v)?,
         "CAPSULA_A2DP_PA_MINREQ_MS" => cfg.a2dp_pa_minreq_ms = parse_u32(key, v)?,
+        "CAPSULA_AIRPLAY_ENABLED" => cfg.airplay_enabled = parse_bool01(key, v)?,
+        "CAPSULA_AIRPLAY_NAME" => cfg.airplay_name = v.to_string(),
+        "CAPSULA_AIRPLAY_PORT" => cfg.airplay_port = parse_u16(key, v)?,
+        "CAPSULA_AIRPLAY_PA_TLENGTH_MS" => cfg.airplay_pa_tlength_ms = parse_u32(key, v)?,
+        "CAPSULA_AIRPLAY_PA_PREBUF_MS" => cfg.airplay_pa_prebuf_ms = parse_u32(key, v)?,
+        "CAPSULA_AIRPLAY_PA_MINREQ_MS" => cfg.airplay_pa_minreq_ms = parse_u32(key, v)?,
         "CAPSULA_LIB_PULSE_SIMPLE" => cfg.lib_pulse_simple = v.to_string(),
         "CAPSULA_LIB_PULSE" => cfg.lib_pulse = v.to_string(),
         "CAPSULA_ASSISTANT_ENABLED" => cfg.assistant_enabled = parse_bool01(key, v)?,
@@ -477,6 +514,20 @@ impl Config {
         {
             return Err(CapError::Config(
                 "A2DP_PA_TLENGTH_MS/PREBUF_MS/MINREQ_MS must be > 0".into(),
+            ));
+        }
+        if self.airplay_name.trim().is_empty() {
+            return Err(CapError::Config("AIRPLAY_NAME must not be empty".into()));
+        }
+        if self.airplay_port == 0 {
+            return Err(CapError::Config("AIRPLAY_PORT out of 1..65535".into()));
+        }
+        if self.airplay_pa_tlength_ms == 0
+            || self.airplay_pa_prebuf_ms == 0
+            || self.airplay_pa_minreq_ms == 0
+        {
+            return Err(CapError::Config(
+                "AIRPLAY_PA_TLENGTH_MS/PREBUF_MS/MINREQ_MS must be > 0".into(),
             ));
         }
         if !(0.05..=360.0).contains(&self.volume_deg_per_percent) {

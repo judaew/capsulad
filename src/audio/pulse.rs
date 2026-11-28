@@ -106,6 +106,9 @@ struct PulseLibs {
 // The C API is thread-safe per-connection; each PulseSimple owns one pointer.
 unsafe impl Send for PulseLibs {}
 unsafe impl Send for PulseSimple {}
+// AudioSession implementations (e.g. AirPlay) may require Sync; we only use the
+// connection from one callback at a time.
+unsafe impl Sync for PulseSimple {}
 
 fn load_lib(soname: &str) -> CapResult<Arc<Library>> {
     // Prefer exact override, fall back to plain soname.

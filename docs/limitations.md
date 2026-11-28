@@ -13,6 +13,9 @@ the project, and the remaining technical debt with a plan for simplification.
 - Only A2DP AAC-LC is supported. SBC (XQ), aptX (HD), LADC, and OEM codecs are
   not implemented; the PulseAudio Bluetooth module (with SBC) and loopback
   are deliberately not loaded.
+- AirPlay 1 (RAOP) is supported; AirPlay 2 is not implemented. The receiver
+  uses `shairplay-rust` and its default mDNS stack, which may coexist with
+  Avahi on the device but needs validation in real deployments.
 - No OTA, no microservices, and no custom IPC: all logic lives in a single
   Rust crate.
 - RFID (I2C `0x5a`) and BH1730FVC support are not implemented.

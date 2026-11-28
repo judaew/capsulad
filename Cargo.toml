@@ -4,7 +4,7 @@ version = "1.0.1"
 edition = "2021"
 rust-version = "1.100.0"
 description = "Rust replacement for the local control plane of Capsula Large (capsulad + CLI tools)"
-license = "MIT"
+license = "LGPL-3.0-or-later"
 authors = ["capsula project"]
 
 [lib]
@@ -32,7 +32,7 @@ name = "capsulad"
 path = "src/bin/capsulad.rs"
 
 [dependencies]
-tokio = { version = "1", features = ["rt", "macros", "sync", "time", "signal", "process", "io-util"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal", "process", "io-util", "net"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing", "comms"] }
 evdev = "0.13"
 symphonia = { version = "0.6", default-features = true, features = ["isomp4", "aac", "alac", "mp3"] }
@@ -49,6 +49,8 @@ libc = "0.2"
 # HTTPS for the voice assistant. `rustls` keeps the cross-build free of
 # native-tls/OpenSSL (the target only ships libssl.so.1.1 runtime).
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# AirPlay 1 (RAOP) receiver. AP1-only, no video. FairPlay enabled by default.
+shairplay = "0.13"
 
 [profile.release]
 opt-level = 3

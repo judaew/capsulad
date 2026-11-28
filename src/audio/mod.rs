@@ -5,6 +5,7 @@
 //! PA's Bluetooth modules are disabled so they cannot steal the transport.
 
 pub mod a2dp;
+pub mod airplay;
 pub mod decode;
 pub mod pcm;
 pub mod pulse;

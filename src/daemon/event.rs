@@ -1,6 +1,7 @@
 //! Daemon events (spec 16): the single event bus consumed by the
 //! orchestrator.
 
+use crate::audio::airplay::AirplayEvent;
 use crate::bluetooth::BtEvent;
 use crate::daemon::led_manager::LedNotify;
 use crate::touch::mic::MicSwitchEvent;
@@ -11,6 +12,7 @@ pub enum DaemonEvent {
     Gesture(Gesture),
     MicSwitch(MicSwitchEvent),
     Bluetooth(BtEvent),
+    Airplay(AirplayEvent),
     Led(LedNotify),
     /// Rotate gesture ended: apply the final volume + schedule LED off.
     RotateEnd,
@@ -33,6 +35,12 @@ impl From<MicSwitchEvent> for DaemonEvent {
 impl From<BtEvent> for DaemonEvent {
     fn from(b: BtEvent) -> Self {
         DaemonEvent::Bluetooth(b)
+    }
+}
+
+impl From<AirplayEvent> for DaemonEvent {
+    fn from(a: AirplayEvent) -> Self {
+        DaemonEvent::Airplay(a)
     }
 }
 

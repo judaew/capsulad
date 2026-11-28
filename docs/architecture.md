@@ -43,11 +43,14 @@ All binaries are installed in `/usr/bin`. See [`cli.md`](cli.md) for details.
 ```mermaid
 flowchart LR
     Phone[Phone] -->|A2DP| BT[bluetoothd]
+    Phone -->|AirPlay 1 / RAOP| AP[shairplay]
     BT -->|D-Bus endpoint + transport fd| DAEMON[capsulad]
+    AP -->|decoded PCM| DAEMON
     Panel[Touch panel] -->|evdev| TOUCH[SessionTracker]
     Mic[gpio-keys] -->|EV_SW| TOUCH
     TOUCH -->|Gesture / MicState| ORCH[Orchestrator]
     BT -->|BtEvent| ORCH
+    AP -->|AirplayEvent| ORCH
     ORCH -->|BtCommand| BT
     ORCH -->|AVRCP / pactl| OUT[Volume]
     DAEMON -->|RTP -> LATM -> AAC -> s16le| PA[PulseAudio `master`]
@@ -67,6 +70,15 @@ While the assistant is answering, incoming audio is ducked without
 interrupting the stream or losing synchronisation.
 
 Implementation details are in [`bluetooth.md`](bluetooth.md).
+
+### 3.1.1 AirPlay 1 (RAOP) receiver
+
+`capsulad` can also act as an AirPlay 1 (RAOP) audio receiver via the
+`shairplay-rust` library. The receiver registers `_raop._tcp`, accepts
+connections, and writes decoded PCM to the PulseAudio `master` sink. AirPlay
+client volume is mapped to `mus_volume`.
+
+AirPlay 2 is not supported in v1.
 
 ### 3.2 Gestures and actions
 
