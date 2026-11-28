@@ -56,7 +56,7 @@ bit rate for iOS devices (264630 bps) instead of leaving the field at `0`.
 
 | Key                                 | Purpose                                      |
 |-------------------------------------|----------------------------------------------|
-| `CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS` | Maximum AAC bit rate in kbps (`0` = unknown) |
+| `a2dp_aac_max_bitrate_kbps` | Maximum AAC bit rate in kbps (`0` = unknown) |
 
 The key is config-file only: an environment variable with the same name is
 not read.
@@ -111,9 +111,9 @@ Buffering parameters are set with configuration file keys:
 
 | Key                          | Purpose                       |
 |------------------------------|-------------------------------|
-| `CAPSULA_A2DP_PA_TLENGTH_MS` | Total buffer length           |
-| `CAPSULA_A2DP_PA_PREBUF_MS`  | Prebuffering size             |
-| `CAPSULA_A2DP_PA_MINREQ_MS`  | Minimum request size          |
+| `a2dp_pa_tlength_ms` | Total buffer length           |
+| `a2dp_pa_prebuf_ms`  | Prebuffering size             |
+| `a2dp_pa_minreq_ms`  | Minimum request size          |
 
 They appear in `--dump-config`; environment variables with the same names are
 no longer read.

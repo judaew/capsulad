@@ -9,9 +9,9 @@ fn invalid_config() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("capsula-bad-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("capsulad.conf");
-        // Config::load() logs per-key errors and ignores them; TAP_MS=0 is a
+        // Config::load() logs per-key errors and ignores them; tap_ms=0 is a
         // semantic validation failure, which is fatal for every binary.
-        std::fs::write(&path, "CAPSULA_TAP_MS=0\n").unwrap();
+        std::fs::write(&path, "tap_ms=0\n").unwrap();
         dir
     });
     dir.join("capsulad.conf")

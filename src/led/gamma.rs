@@ -14,7 +14,7 @@ fn compute_byte(input: u8) -> u8 {
 }
 
 impl Gamma {
-    /// `disabled` = `CAPSULA_GAMMA=1`.
+    /// `disabled` = `gamma=1`.
     pub fn new(disabled: bool) -> Gamma {
         if disabled {
             let mut g = Gamma { table: [0; 256] };

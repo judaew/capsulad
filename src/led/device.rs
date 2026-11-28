@@ -134,7 +134,7 @@ impl FrameSink for SysfsSink {
     }
 }
 
-/// Deterministic dry-run backend (`CAPSULA_LED_DRY=1`): buffers writes as
+/// Deterministic dry-run backend (`led_dry=1`): buffers writes as
 /// text and optionally echoes them to stdout. Mapping/gamma/range checks are
 /// still applied upstream (spec 9.7).
 pub struct DryRunSink {

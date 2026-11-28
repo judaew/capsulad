@@ -307,9 +307,9 @@ capsulad capbt disconnect AA:BB:CC:DD:EE:FF
 
 - If the adapter is off, the utility powers it on before scanning.
 - After scanning it calls StopDiscovery.
-- With the default `CAPSULA_BT_AUTO_POWER=1` the adapter stays powered on. With
-  0 the utility restores its previous state. This is one of the five env
-  overrides kept deliberately; it can also be set in the config.
+- With the default `bt_auto_power=1` (config key; env override
+  `CAPSULA_BT_AUTO_POWER`) the adapter stays powered on. With `0` the utility
+  restores its previous state.
 
 #### 7.1.2. `pair`
 

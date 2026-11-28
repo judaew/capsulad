@@ -1,5 +1,5 @@
 //! Adapter lifecycle and power policy (spec 14.2/14.4):
-//! - `Powered` is turned on automatically (`CAPSULA_BT_AUTO_POWER=1`) and is
+//! - `Powered` is turned on automatically (`bt_auto_power=1`) and is
 //!   NEVER turned off by pairing timeouts;
 //! - pairing window saves and restores `Pairable`/`Discoverable`.
 

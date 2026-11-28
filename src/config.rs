@@ -3,7 +3,8 @@
 //! shell evaluation (spec 8.2/8.4).
 //!
 //! Only these env overrides remain: `CAPSULA_CONFIG_FILE`, `CAPSULA_LOG`,
-//! `CAPSULA_GAMMA`, `CAPSULA_BT_AUTO_POWER`, `CAPSULA_LED_DRY`. All other
+//! `CAPSULA_GAMMA`, `CAPSULA_BT_AUTO_POWER`, `CAPSULA_LED_DRY`. All other config
+//! settings live in the config file as lowercase keys (e.g. `tap_ms`, `led_dry`).
 //! settings belong in the config file.
 //!
 //! Volume is split in two (2026-11-23):
@@ -29,7 +30,7 @@ use crate::error::{CapError, CapResult};
 #[derive(Debug, Clone)]
 pub struct Config {
     /// `true` = gamma 2.2 DISABLED; default: apply gamma.
-    /// One of the few settings still overridable by env (`CAPSULA_GAMMA`).
+    /// Overridable by env `CAPSULA_GAMMA` (config key: `gamma`).
     pub gamma_disabled: bool,
     pub led_dry: bool,
     pub led_sysfs: PathBuf,
@@ -61,7 +62,7 @@ pub struct Config {
     pub volume_update_ms: u64,
     pub volume_led_off_ms: u64,
     pub pairing_timeout_s: u64,
-    /// Overridable by env (`CAPSULA_BT_AUTO_POWER`).
+    /// Overridable by env `CAPSULA_BT_AUTO_POWER` (config key: `bt_auto_power`).
     pub bt_auto_power: bool,
     pub asset_dir: PathBuf,
     pub data_dir: PathBuf,
@@ -201,115 +202,115 @@ impl fmt::Display for Config {
                 kv.insert($name.to_string(), $val.to_string());
             };
         }
-        put!("CAPSULA_GAMMA", u8::from(self.gamma_disabled));
-        put!("CAPSULA_LED_DRY", u8::from(self.led_dry));
-        put!("CAPSULA_LED_SYSFS", self.led_sysfs.display());
-        put!("CAPSULA_INPUT_DIR", self.input_dir.display());
-        put!("CAPSULA_TAP_MS", self.tap_ms);
-        put!("CAPSULA_LONG_MS", self.long_ms);
-        put!("CAPSULA_DOUBLE_MS", self.double_ms);
-        put!("CAPSULA_SWIPE_PCT", self.swipe_pct);
-        put!("CAPSULA_SWIPE_MIN_PX", self.swipe_min_px);
-        put!("CAPSULA_ROT_MIN_DEG", self.rot_min_deg);
-        put!("CAPSULA_ROT_STEP_DEG", self.rot_step_deg);
-        put!("CAPSULA_TAP_NOISE_MS", self.tap_noise_ms);
-        put!("CAPSULA_MUS_VOLUME_DEFAULT", self.mus_volume_default);
-        put!("CAPSULA_SYS_VOLUME_DEFAULT", self.sys_volume_default);
+        put!("gamma", u8::from(self.gamma_disabled));
+        put!("led_dry", u8::from(self.led_dry));
+        put!("led_sysfs", self.led_sysfs.display());
+        put!("input_dir", self.input_dir.display());
+        put!("tap_ms", self.tap_ms);
+        put!("long_ms", self.long_ms);
+        put!("double_ms", self.double_ms);
+        put!("swipe_pct", self.swipe_pct);
+        put!("swipe_min_px", self.swipe_min_px);
+        put!("rot_min_deg", self.rot_min_deg);
+        put!("rot_step_deg", self.rot_step_deg);
+        put!("tap_noise_ms", self.tap_noise_ms);
+        put!("mus_volume_default", self.mus_volume_default);
+        put!("sys_volume_default", self.sys_volume_default);
         put!(
-            "CAPSULA_VOLUME_DEG_PER_PERCENT",
+            "volume_deg_per_percent",
             self.volume_deg_per_percent
         );
-        put!("CAPSULA_VOLUME_UPDATE_MS", self.volume_update_ms);
-        put!("CAPSULA_VOLUME_LED_OFF_MS", self.volume_led_off_ms);
-        put!("CAPSULA_PAIRING_TIMEOUT", self.pairing_timeout_s);
-        put!("CAPSULA_BT_AUTO_POWER", u8::from(self.bt_auto_power));
-        put!("CAPSULA_ASSET_DIR", self.asset_dir.display());
-        put!("CAPSULA_DATA_DIR", self.data_dir.display());
+        put!("volume_update_ms", self.volume_update_ms);
+        put!("volume_led_off_ms", self.volume_led_off_ms);
+        put!("pairing_timeout", self.pairing_timeout_s);
+        put!("bt_auto_power", u8::from(self.bt_auto_power));
+        put!("asset_dir", self.asset_dir.display());
+        put!("data_dir", self.data_dir.display());
         put!(
-            "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS",
+            "a2dp_aac_max_bitrate_kbps",
             self.a2dp_aac_max_bitrate_kbps
         );
-        put!("CAPSULA_A2DP_PA_TLENGTH_MS", self.a2dp_pa_tlength_ms);
-        put!("CAPSULA_A2DP_PA_PREBUF_MS", self.a2dp_pa_prebuf_ms);
-        put!("CAPSULA_A2DP_PA_MINREQ_MS", self.a2dp_pa_minreq_ms);
-        put!("CAPSULA_AIRPLAY_ENABLED", u8::from(self.airplay_enabled));
-        put!("CAPSULA_AIRPLAY_NAME", &self.airplay_name);
-        put!("CAPSULA_AIRPLAY_PORT", self.airplay_port);
+        put!("a2dp_pa_tlength_ms", self.a2dp_pa_tlength_ms);
+        put!("a2dp_pa_prebuf_ms", self.a2dp_pa_prebuf_ms);
+        put!("a2dp_pa_minreq_ms", self.a2dp_pa_minreq_ms);
+        put!("airplay_enabled", u8::from(self.airplay_enabled));
+        put!("airplay_name", &self.airplay_name);
+        put!("airplay_port", self.airplay_port);
         put!(
-            "CAPSULA_AIRPLAY_PA_TLENGTH_MS",
+            "airplay_pa_tlength_ms",
             self.airplay_pa_tlength_ms
         );
         put!(
-            "CAPSULA_AIRPLAY_PA_PREBUF_MS",
+            "airplay_pa_prebuf_ms",
             self.airplay_pa_prebuf_ms
         );
         put!(
-            "CAPSULA_AIRPLAY_PA_MINREQ_MS",
+            "airplay_pa_minreq_ms",
             self.airplay_pa_minreq_ms
         );
-        put!("CAPSULA_LIB_PULSE_SIMPLE", &self.lib_pulse_simple);
-        put!("CAPSULA_LIB_PULSE", &self.lib_pulse);
+        put!("lib_pulse_simple", &self.lib_pulse_simple);
+        put!("lib_pulse", &self.lib_pulse);
         put!(
-            "CAPSULA_ASSISTANT_ENABLED",
+            "assistant_enabled",
             u8::from(self.assistant_enabled)
         );
-        put!("CAPSULA_ASSISTANT_ENV", self.assistant_env_path.display());
+        put!("assistant_env", self.assistant_env_path.display());
         put!(
-            "CAPSULA_ASSISTANT_PROMPT_FILE",
+            "assistant_prompt_file",
             self.assistant_prompt_file().display()
         );
-        put!("CAPSULA_ASSISTANT_STT_URL", &self.assistant_stt_url);
-        put!("CAPSULA_ASSISTANT_STT_MODEL", &self.assistant_stt_model);
+        put!("assistant_stt_url", &self.assistant_stt_url);
+        put!("assistant_stt_model", &self.assistant_stt_model);
         put!(
-            "CAPSULA_ASSISTANT_STT_LANGUAGE",
+            "assistant_stt_language",
             &self.assistant_stt_language
         );
-        put!("CAPSULA_ASSISTANT_LLM_URL", &self.assistant_llm_url);
-        put!("CAPSULA_ASSISTANT_LLM_MODEL", &self.assistant_llm_model);
-        put!("CAPSULA_ASSISTANT_TTS_URL", &self.assistant_tts_url);
-        put!("CAPSULA_ASSISTANT_TTS_MODEL", &self.assistant_tts_model);
-        put!("CAPSULA_ASSISTANT_MIC_SOURCE", &self.assistant_mic_source);
-        put!("CAPSULA_ASSISTANT_SINK", &self.assistant_sink);
+        put!("assistant_llm_url", &self.assistant_llm_url);
+        put!("assistant_llm_model", &self.assistant_llm_model);
+        put!("assistant_tts_url", &self.assistant_tts_url);
+        put!("assistant_tts_model", &self.assistant_tts_model);
+        put!("assistant_mic_source", &self.assistant_mic_source);
+        put!("assistant_sink", &self.assistant_sink);
         put!(
-            "CAPSULA_ASSISTANT_MAX_RECORD_S",
+            "assistant_max_record_s",
             self.assistant_max_record_s
         );
         put!(
-            "CAPSULA_ASSISTANT_STT_TIMEOUT_S",
+            "assistant_stt_timeout_s",
             self.assistant_stt_timeout_s
         );
         put!(
-            "CAPSULA_ASSISTANT_LLM_TIMEOUT_S",
+            "assistant_llm_timeout_s",
             self.assistant_llm_timeout_s
         );
         put!(
-            "CAPSULA_ASSISTANT_TTS_TIMEOUT_S",
+            "assistant_tts_timeout_s",
             self.assistant_tts_timeout_s
         );
         put!(
-            "CAPSULA_ASSISTANT_HISTORY_PAIRS",
+            "assistant_history_pairs",
             self.assistant_history_pairs
         );
         put!(
-            "CAPSULA_ASSISTANT_HISTORY_IDLE_MIN",
+            "assistant_history_idle_min",
             self.assistant_history_idle_min
         );
         put!(
-            "CAPSULA_ASSISTANT_VAD_THRESHOLD",
+            "assistant_vad_threshold",
             self.assistant_vad_threshold
         );
-        put!("CAPSULA_ASSISTANT_SILENCE_MS", self.assistant_silence_ms);
+        put!("assistant_silence_ms", self.assistant_silence_ms);
         put!(
-            "CAPSULA_ASSISTANT_MIN_LISTEN_MS",
+            "assistant_min_listen_ms",
             self.assistant_min_listen_ms
         );
         put!(
-            "CAPSULA_ASSISTANT_SPEECH_TIMEOUT_MS",
+            "assistant_speech_timeout_ms",
             self.assistant_speech_timeout_ms
         );
-        put!("CAPSULA_ASSISTANT_FOLLOWUP", self.assistant_followup);
+        put!("assistant_followup", self.assistant_followup);
         put!(
-            "CAPSULA_ASSISTANT_FOLLOWUP_GAP_MS",
+            "assistant_followup_gap_ms",
             self.assistant_followup_gap_ms
         );
         for (k, v) in kv {
@@ -368,65 +369,65 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
     }
     let v = value.trim();
     match key {
-        "CAPSULA_GAMMA" => cfg.gamma_disabled = parse_bool01(key, v)?,
-        "CAPSULA_LED_DRY" => cfg.led_dry = parse_bool01(key, v)?,
-        "CAPSULA_LED_SYSFS" => cfg.led_sysfs = PathBuf::from(v),
-        "CAPSULA_INPUT_DIR" => cfg.input_dir = PathBuf::from(v),
-        "CAPSULA_TAP_MS" => cfg.tap_ms = parse_u64(key, v)?,
-        "CAPSULA_LONG_MS" => cfg.long_ms = parse_u64(key, v)?,
-        "CAPSULA_DOUBLE_MS" => cfg.double_ms = parse_u64(key, v)?,
-        "CAPSULA_SWIPE_PCT" => cfg.swipe_pct = parse_f64(key, v)?,
-        "CAPSULA_SWIPE_MIN_PX" => cfg.swipe_min_px = parse_f64(key, v)?,
-        "CAPSULA_ROT_MIN_DEG" => cfg.rot_min_deg = parse_f64(key, v)?,
-        "CAPSULA_ROT_STEP_DEG" => cfg.rot_step_deg = parse_f64(key, v)?,
-        "CAPSULA_TAP_NOISE_MS" => cfg.tap_noise_ms = parse_u64(key, v)?,
-        "CAPSULA_MUS_VOLUME_DEFAULT" => cfg.mus_volume_default = parse_u32(key, v)?,
-        "CAPSULA_SYS_VOLUME_DEFAULT" => cfg.sys_volume_default = parse_u32(key, v)?,
-        "CAPSULA_VOLUME_DEG_PER_PERCENT" => cfg.volume_deg_per_percent = parse_f64(key, v)?,
-        "CAPSULA_VOLUME_UPDATE_MS" => cfg.volume_update_ms = parse_u64(key, v)?,
-        "CAPSULA_VOLUME_LED_OFF_MS" => cfg.volume_led_off_ms = parse_u64(key, v)?,
-        "CAPSULA_PAIRING_TIMEOUT" => cfg.pairing_timeout_s = parse_u64(key, v)?,
-        "CAPSULA_BT_AUTO_POWER" => cfg.bt_auto_power = parse_bool01(key, v)?,
-        "CAPSULA_ASSET_DIR" => cfg.asset_dir = PathBuf::from(v),
-        "CAPSULA_DATA_DIR" => cfg.data_dir = PathBuf::from(v),
-        "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS" => cfg.a2dp_aac_max_bitrate_kbps = parse_u32(key, v)?,
-        "CAPSULA_A2DP_PA_TLENGTH_MS" => cfg.a2dp_pa_tlength_ms = parse_u32(key, v)?,
-        "CAPSULA_A2DP_PA_PREBUF_MS" => cfg.a2dp_pa_prebuf_ms = parse_u32(key, v)?,
-        "CAPSULA_A2DP_PA_MINREQ_MS" => cfg.a2dp_pa_minreq_ms = parse_u32(key, v)?,
-        "CAPSULA_AIRPLAY_ENABLED" => cfg.airplay_enabled = parse_bool01(key, v)?,
-        "CAPSULA_AIRPLAY_NAME" => cfg.airplay_name = v.to_string(),
-        "CAPSULA_AIRPLAY_PORT" => cfg.airplay_port = parse_u16(key, v)?,
-        "CAPSULA_AIRPLAY_PA_TLENGTH_MS" => cfg.airplay_pa_tlength_ms = parse_u32(key, v)?,
-        "CAPSULA_AIRPLAY_PA_PREBUF_MS" => cfg.airplay_pa_prebuf_ms = parse_u32(key, v)?,
-        "CAPSULA_AIRPLAY_PA_MINREQ_MS" => cfg.airplay_pa_minreq_ms = parse_u32(key, v)?,
-        "CAPSULA_LIB_PULSE_SIMPLE" => cfg.lib_pulse_simple = v.to_string(),
-        "CAPSULA_LIB_PULSE" => cfg.lib_pulse = v.to_string(),
-        "CAPSULA_ASSISTANT_ENABLED" => cfg.assistant_enabled = parse_bool01(key, v)?,
-        "CAPSULA_ASSISTANT_ENV" => cfg.assistant_env_path = PathBuf::from(v),
-        "CAPSULA_ASSISTANT_PROMPT_FILE" => cfg.assistant_prompt_file = PathBuf::from(v),
-        "CAPSULA_ASSISTANT_STT_URL" => cfg.assistant_stt_url = v.to_string(),
-        "CAPSULA_ASSISTANT_STT_MODEL" => cfg.assistant_stt_model = v.to_string(),
-        "CAPSULA_ASSISTANT_STT_LANGUAGE" => cfg.assistant_stt_language = v.to_string(),
-        "CAPSULA_ASSISTANT_LLM_URL" => cfg.assistant_llm_url = v.to_string(),
-        "CAPSULA_ASSISTANT_LLM_MODEL" => cfg.assistant_llm_model = v.to_string(),
-        "CAPSULA_ASSISTANT_TTS_URL" => cfg.assistant_tts_url = v.to_string(),
-        "CAPSULA_ASSISTANT_TTS_MODEL" => cfg.assistant_tts_model = v.to_string(),
-        "CAPSULA_ASSISTANT_MIC_SOURCE" => cfg.assistant_mic_source = v.to_string(),
-        "CAPSULA_ASSISTANT_SINK" => cfg.assistant_sink = v.to_string(),
-        "CAPSULA_ASSISTANT_MAX_RECORD_S" => cfg.assistant_max_record_s = parse_u64(key, v)?,
-        "CAPSULA_ASSISTANT_STT_TIMEOUT_S" => cfg.assistant_stt_timeout_s = parse_u64(key, v)?,
-        "CAPSULA_ASSISTANT_LLM_TIMEOUT_S" => cfg.assistant_llm_timeout_s = parse_u64(key, v)?,
-        "CAPSULA_ASSISTANT_TTS_TIMEOUT_S" => cfg.assistant_tts_timeout_s = parse_u64(key, v)?,
-        "CAPSULA_ASSISTANT_HISTORY_PAIRS" => cfg.assistant_history_pairs = parse_usize(key, v)?,
-        "CAPSULA_ASSISTANT_HISTORY_IDLE_MIN" => cfg.assistant_history_idle_min = parse_u64(key, v)?,
-        "CAPSULA_ASSISTANT_VAD_THRESHOLD" => cfg.assistant_vad_threshold = parse_f64(key, v)?,
-        "CAPSULA_ASSISTANT_SILENCE_MS" => cfg.assistant_silence_ms = parse_u64(key, v)?,
-        "CAPSULA_ASSISTANT_MIN_LISTEN_MS" => cfg.assistant_min_listen_ms = parse_u64(key, v)?,
-        "CAPSULA_ASSISTANT_SPEECH_TIMEOUT_MS" => {
+        "gamma" => cfg.gamma_disabled = parse_bool01(key, v)?,
+        "led_dry" => cfg.led_dry = parse_bool01(key, v)?,
+        "led_sysfs" => cfg.led_sysfs = PathBuf::from(v),
+        "input_dir" => cfg.input_dir = PathBuf::from(v),
+        "tap_ms" => cfg.tap_ms = parse_u64(key, v)?,
+        "long_ms" => cfg.long_ms = parse_u64(key, v)?,
+        "double_ms" => cfg.double_ms = parse_u64(key, v)?,
+        "swipe_pct" => cfg.swipe_pct = parse_f64(key, v)?,
+        "swipe_min_px" => cfg.swipe_min_px = parse_f64(key, v)?,
+        "rot_min_deg" => cfg.rot_min_deg = parse_f64(key, v)?,
+        "rot_step_deg" => cfg.rot_step_deg = parse_f64(key, v)?,
+        "tap_noise_ms" => cfg.tap_noise_ms = parse_u64(key, v)?,
+        "mus_volume_default" => cfg.mus_volume_default = parse_u32(key, v)?,
+        "sys_volume_default" => cfg.sys_volume_default = parse_u32(key, v)?,
+        "volume_deg_per_percent" => cfg.volume_deg_per_percent = parse_f64(key, v)?,
+        "volume_update_ms" => cfg.volume_update_ms = parse_u64(key, v)?,
+        "volume_led_off_ms" => cfg.volume_led_off_ms = parse_u64(key, v)?,
+        "pairing_timeout" => cfg.pairing_timeout_s = parse_u64(key, v)?,
+        "bt_auto_power" => cfg.bt_auto_power = parse_bool01(key, v)?,
+        "asset_dir" => cfg.asset_dir = PathBuf::from(v),
+        "data_dir" => cfg.data_dir = PathBuf::from(v),
+        "a2dp_aac_max_bitrate_kbps" => cfg.a2dp_aac_max_bitrate_kbps = parse_u32(key, v)?,
+        "a2dp_pa_tlength_ms" => cfg.a2dp_pa_tlength_ms = parse_u32(key, v)?,
+        "a2dp_pa_prebuf_ms" => cfg.a2dp_pa_prebuf_ms = parse_u32(key, v)?,
+        "a2dp_pa_minreq_ms" => cfg.a2dp_pa_minreq_ms = parse_u32(key, v)?,
+        "airplay_enabled" => cfg.airplay_enabled = parse_bool01(key, v)?,
+        "airplay_name" => cfg.airplay_name = v.to_string(),
+        "airplay_port" => cfg.airplay_port = parse_u16(key, v)?,
+        "airplay_pa_tlength_ms" => cfg.airplay_pa_tlength_ms = parse_u32(key, v)?,
+        "airplay_pa_prebuf_ms" => cfg.airplay_pa_prebuf_ms = parse_u32(key, v)?,
+        "airplay_pa_minreq_ms" => cfg.airplay_pa_minreq_ms = parse_u32(key, v)?,
+        "lib_pulse_simple" => cfg.lib_pulse_simple = v.to_string(),
+        "lib_pulse" => cfg.lib_pulse = v.to_string(),
+        "assistant_enabled" => cfg.assistant_enabled = parse_bool01(key, v)?,
+        "assistant_env" => cfg.assistant_env_path = PathBuf::from(v),
+        "assistant_prompt_file" => cfg.assistant_prompt_file = PathBuf::from(v),
+        "assistant_stt_url" => cfg.assistant_stt_url = v.to_string(),
+        "assistant_stt_model" => cfg.assistant_stt_model = v.to_string(),
+        "assistant_stt_language" => cfg.assistant_stt_language = v.to_string(),
+        "assistant_llm_url" => cfg.assistant_llm_url = v.to_string(),
+        "assistant_llm_model" => cfg.assistant_llm_model = v.to_string(),
+        "assistant_tts_url" => cfg.assistant_tts_url = v.to_string(),
+        "assistant_tts_model" => cfg.assistant_tts_model = v.to_string(),
+        "assistant_mic_source" => cfg.assistant_mic_source = v.to_string(),
+        "assistant_sink" => cfg.assistant_sink = v.to_string(),
+        "assistant_max_record_s" => cfg.assistant_max_record_s = parse_u64(key, v)?,
+        "assistant_stt_timeout_s" => cfg.assistant_stt_timeout_s = parse_u64(key, v)?,
+        "assistant_llm_timeout_s" => cfg.assistant_llm_timeout_s = parse_u64(key, v)?,
+        "assistant_tts_timeout_s" => cfg.assistant_tts_timeout_s = parse_u64(key, v)?,
+        "assistant_history_pairs" => cfg.assistant_history_pairs = parse_usize(key, v)?,
+        "assistant_history_idle_min" => cfg.assistant_history_idle_min = parse_u64(key, v)?,
+        "assistant_vad_threshold" => cfg.assistant_vad_threshold = parse_f64(key, v)?,
+        "assistant_silence_ms" => cfg.assistant_silence_ms = parse_u64(key, v)?,
+        "assistant_min_listen_ms" => cfg.assistant_min_listen_ms = parse_u64(key, v)?,
+        "assistant_speech_timeout_ms" => {
             cfg.assistant_speech_timeout_ms = parse_u64(key, v)?
         }
-        "CAPSULA_ASSISTANT_FOLLOWUP" => cfg.assistant_followup = parse_bool01(key, v)?,
-        "CAPSULA_ASSISTANT_FOLLOWUP_GAP_MS" => cfg.assistant_followup_gap_ms = parse_u64(key, v)?,
+        "assistant_followup" => cfg.assistant_followup = parse_bool01(key, v)?,
+        "assistant_followup_gap_ms" => cfg.assistant_followup_gap_ms = parse_u64(key, v)?,
         _ => {
             return Err(format!("unknown key '{key}' from {source}"));
         }
@@ -441,7 +442,7 @@ impl Config {
     /// Env overrides are intentionally limited to service/debug switches:
     /// `CAPSULA_CONFIG_FILE`, `CAPSULA_LOG`, `CAPSULA_GAMMA`,
     /// `CAPSULA_BT_AUTO_POWER`, `CAPSULA_LED_DRY`. Everything else is
-    /// config-file only.
+    /// config-file only (lowercase keys, e.g. `tap_ms`, `led_dry`).
     pub fn load() -> CapResult<Config> {
         Self::load_from(std::env::var_os("CAPSULA_CONFIG_FILE").map(PathBuf::from))
     }
@@ -484,7 +485,11 @@ impl Config {
             let Ok(v) = std::env::var(key) else {
                 continue;
             };
-            if let Err(e) = apply_key(&mut cfg, key, &v, "env") {
+            let config_key = key
+                .strip_prefix("CAPSULA_")
+                .unwrap_or(key)
+                .to_ascii_lowercase();
+            if let Err(e) = apply_key(&mut cfg, &config_key, &v, "env") {
                 tracing::warn!(key, "{e}");
             }
         }
@@ -497,15 +502,15 @@ impl Config {
     pub fn validate(&self) -> CapResult<()> {
         if self.tap_ms == 0 || self.long_ms == 0 || self.double_ms == 0 {
             return Err(CapError::Config(
-                "TAP_MS/LONG_MS/DOUBLE_MS must be > 0".into(),
+                "tap_ms/long_ms/double_ms must be > 0".into(),
             ));
         }
         if self.long_ms < self.tap_ms {
-            return Err(CapError::Config("LONG_MS must be >= TAP_MS".into()));
+            return Err(CapError::Config("long_ms must be >= tap_ms".into()));
         }
         if self.a2dp_aac_max_bitrate_kbps > AAC_MAX_BITRATE_KBPS {
             return Err(CapError::Config(format!(
-                "A2DP_AAC_MAX_BITRATE_KBPS out of 0..{AAC_MAX_BITRATE_KBPS}"
+                "a2dp_aac_max_bitrate_kbps out of 0..{AAC_MAX_BITRATE_KBPS}"
             )));
         }
         if self.a2dp_pa_tlength_ms == 0
@@ -513,21 +518,21 @@ impl Config {
             || self.a2dp_pa_minreq_ms == 0
         {
             return Err(CapError::Config(
-                "A2DP_PA_TLENGTH_MS/PREBUF_MS/MINREQ_MS must be > 0".into(),
+                "a2dp_pa_tlength_ms/prebuf_ms/minreq_ms must be > 0".into(),
             ));
         }
         if self.airplay_name.trim().is_empty() {
-            return Err(CapError::Config("AIRPLAY_NAME must not be empty".into()));
+            return Err(CapError::Config("airplay_name must not be empty".into()));
         }
         if self.airplay_port == 0 {
-            return Err(CapError::Config("AIRPLAY_PORT out of 1..65535".into()));
+            return Err(CapError::Config("airplay_port out of 1..65535".into()));
         }
         if self.airplay_pa_tlength_ms == 0
             || self.airplay_pa_prebuf_ms == 0
             || self.airplay_pa_minreq_ms == 0
         {
             return Err(CapError::Config(
-                "AIRPLAY_PA_TLENGTH_MS/PREBUF_MS/MINREQ_MS must be > 0".into(),
+                "airplay_pa_tlength_ms/prebuf_ms/minreq_ms must be > 0".into(),
             ));
         }
         if !(0.05..=360.0).contains(&self.volume_deg_per_percent) {
@@ -689,7 +694,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("capsula-cfg-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("capsulad.conf");
-        std::fs::write(&f, "CAPSULA_TAP_MS=250\nCAPSULA_GAMMA=0\n").unwrap();
+        std::fs::write(&f, "tap_ms=250\ngamma=0\n").unwrap();
 
         unsafe { std::env::set_var("CAPSULA_TAP_MS", "111") };
         unsafe { std::env::set_var("CAPSULA_GAMMA", "1") };
@@ -704,7 +709,7 @@ mod tests {
     #[test]
     fn retired_i2c_key_is_rejected() {
         let mut cfg = Config::default();
-        for key in ["CAPSULA_I2C_DEVICE", "CAPSULA_I2C_ADDRESS"] {
+        for key in ["i2c_device", "i2c_address"] {
             assert!(apply_key(&mut cfg, key, "0x5a", "test").is_err(), "{key}");
         }
     }
@@ -714,7 +719,7 @@ mod tests {
         let mut cfg = Config::default();
         apply_key(
             &mut cfg,
-            "CAPSULA_ASSISTANT_PROMPT_FILE",
+            "assistant_prompt_file",
             "/tmp/custom_prompt.txt",
             "test",
         )
@@ -738,14 +743,14 @@ mod tests {
         // config file must not silently pretend they still do something.
         let mut cfg = Config::default();
         for key in [
-            "CAPSULA_A2DP",
-            "CAPSULA_LIB_SBC",
-            "CAPSULA_SBC_MAX_BITPOOL",
-            "CAPSULA_LIB_DBUS",
-            "CAPSULA_MAP",
-            "CAPSULA_ROT_FLIP",
-            "CAPSULA_PULSE_BACKEND",
-            "CAPSULA_VOLUME_DEFAULT",
+            "a2dp",
+            "lib_sbc",
+            "sbc_max_bitpool",
+            "lib_dbus",
+            "map",
+            "rot_flip",
+            "pulse_backend",
+            "volume_default",
         ] {
             assert!(apply_key(&mut cfg, key, "1", "test").is_err(), "{key}");
         }
@@ -754,24 +759,24 @@ mod tests {
     #[test]
     fn invalid_values_rejected() {
         let mut cfg = Config::default();
-        assert!(apply_key(&mut cfg, "CAPSULA_SYS_VOLUME_DEFAULT", "150", "test").is_ok());
+        assert!(apply_key(&mut cfg, "sys_volume_default", "150", "test").is_ok());
         assert!(cfg.validate().is_err());
     }
 
     #[test]
     fn aac_max_bitrate_is_parsed_and_bounded() {
         let mut cfg = Config::default();
-        apply_key(&mut cfg, "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS", "320", "test").unwrap();
+        apply_key(&mut cfg, "a2dp_aac_max_bitrate_kbps", "320", "test").unwrap();
         assert_eq!(cfg.a2dp_aac_max_bitrate_kbps, 320);
         cfg.validate().unwrap();
 
-        apply_key(&mut cfg, "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS", "0", "test").unwrap();
+        apply_key(&mut cfg, "a2dp_aac_max_bitrate_kbps", "0", "test").unwrap();
         assert_eq!(cfg.a2dp_aac_max_bitrate_kbps, 0);
         cfg.validate().unwrap();
 
         apply_key(
             &mut cfg,
-            "CAPSULA_A2DP_AAC_MAX_BITRATE_KBPS",
+            "a2dp_aac_max_bitrate_kbps",
             &format!("{}", AAC_MAX_BITRATE_KBPS + 1),
             "test",
         )

@@ -9,7 +9,7 @@ while exploring the device, along with the specifics used by this project.
 
 The physical LED mapping and touch panel parameters are defined in code
 (`src/led/mapping.rs`, `src/touch/`). Timing thresholds and geometry can be
-configured with `CAPSULA_*` keys in `/data/capsula/config/capsulad.conf`.
+configured with lowercase keys in `/data/capsula/config/capsulad.conf` (e.g. `tap_ms`, `led_dry`).
 Only `CAPSULA_GAMMA`, `CAPSULA_BT_AUTO_POWER`, `CAPSULA_LED_DRY`, and the
 service variable `CAPSULA_CONFIG_FILE` work as environment variables.
 
@@ -100,13 +100,13 @@ a gap up to `PRESSED_GAP_LIMIT_MS` does not break the session.
 `JOIN_MS`, `PRESSED_GAP_LIMIT_MS`, and `TAP_REPEAT_GAP_MS` are defined in code.
 The other parameters can be changed in the configuration file:
 
-- `CAPSULA_TAP_NOISE_MS`
-- `CAPSULA_TAP_MS`
-- `CAPSULA_LONG_MS`
-- `CAPSULA_DOUBLE_MS`
-- `CAPSULA_VOLUME_UPDATE_MS`
-- `CAPSULA_VOLUME_LED_OFF_MS`
-- `CAPSULA_PAIRING_TIMEOUT`
+- `tap_noise_ms`
+- `tap_ms`
+- `long_ms`
+- `double_ms`
+- `volume_update_ms`
+- `volume_led_off_ms`
+- `pairing_timeout`
 
 Environment variables with the same names no longer apply to these values.
 
@@ -129,8 +129,8 @@ Rotation is recognized only on the outer ring: r >= 0.36 R.
 - steps over 60 deg and movements under 0.5 deg are ignored;
 - at least 3 points are required for recognition.
 
-`CAPSULA_ROT_MIN_DEG`, `CAPSULA_ROT_STEP_DEG`, and
-`CAPSULA_VOLUME_DEG_PER_PERCENT` are set in the config.
+`rot_min_deg`, `rot_step_deg`, and
+`volume_deg_per_percent` are set in the config.
 
 For volume control, a full 720 deg turn corresponds to 100% of `mus_volume`,
 i.e. 7.2 deg per 1%.

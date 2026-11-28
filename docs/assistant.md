@@ -51,7 +51,7 @@ The WAV file is sent to Deepgram STT with:
 
 - model `nova-3`;
 - language `en` (default, changed with
-  `CAPSULA_ASSISTANT_STT_LANGUAGE`);
+  `assistant_stt_language`);
 - formatting `smart_format`.
 
 ### 1.4. Response generation
@@ -72,7 +72,7 @@ During playback:
 
 1. The LED switches to `listening` mode with an RMS indicator.
 2. The text is sent to Deepgram TTS; the default model is `flux-hannah-en`
-   (English Hannah), changed with `CAPSULA_ASSISTANT_TTS_MODEL`.
+   (English Hannah), changed with `assistant_tts_model`.
 3. The resulting MP3 audio is played through `awsm_sink` with PCM gain matching
    `sys_volume`.
 
@@ -122,7 +122,7 @@ ignored.
 | `LLM_API_KEY`      | Key for the OpenAI-compatible LLM endpoint from the config. |
 
 Both keys are required. The endpoint and model are set with the config keys
-`CAPSULA_ASSISTANT_LLM_URL` and `CAPSULA_ASSISTANT_LLM_MODEL`.
+`assistant_llm_url` and `assistant_llm_model`.
 
 ### 2.3. Loading and validation
 
@@ -176,33 +176,33 @@ installed as `/data/capsula/config/capsulad-example.conf`.
 
 | Key                                   | Default                             | Purpose                                            |
 |---------------------------------------|-------------------------------------|----------------------------------------------------|
-| `CAPSULA_ASSISTANT_ENABLED`           | `1`                                 | Try to load keys at startup                        |
-| `CAPSULA_ASSISTANT_ENV`               | `<data_dir>/config/assistant.env`   | Key file                                           |
-| `CAPSULA_ASSISTANT_PROMPT_FILE`       | `<data_dir>/config/assistant_prompt.txt` | Editable system prompt                        |
-| `CAPSULA_ASSISTANT_STT_URL`           | `https://api.deepgram.com/v1/listen` | STT endpoint                                       |
-| `CAPSULA_ASSISTANT_STT_MODEL`         | `nova-3`                            | Deepgram model                                     |
-| `CAPSULA_ASSISTANT_STT_LANGUAGE`      | `en`                                | Recognition language                               |
-| `CAPSULA_ASSISTANT_LLM_URL`           | `https://api.deepseek.com/chat/completions` | OpenAI-compatible LLM endpoint           |
-| `CAPSULA_ASSISTANT_LLM_MODEL`         | `deepseek-flash`                    | Model without thinking                            |
-| `CAPSULA_ASSISTANT_TTS_URL`           | `https://api.deepgram.com/v2/speak` | TTS endpoint                                       |
-| `CAPSULA_ASSISTANT_TTS_MODEL`         | `flux-hannah-en`                    | English Hannah voice (Flux)                        |
-| `CAPSULA_ASSISTANT_MIC_SOURCE`        | `speex`                             | Pulse source with AEC                              |
-| `CAPSULA_ASSISTANT_SINK`              | `awsm_sink`                         | Response sink                                      |
-| `CAPSULA_ASSISTANT_MAX_RECORD_S`      | `120`                               | Hard cap on recording (1..600)                     |
-| `CAPSULA_ASSISTANT_STT_TIMEOUT_S`     | `30`                                | HTTP timeout for STT                               |
-| `CAPSULA_ASSISTANT_LLM_TIMEOUT_S`     | `30`                                | HTTP timeout for LLM                               |
-| `CAPSULA_ASSISTANT_TTS_TIMEOUT_S`     | `60`                                | HTTP timeout for TTS                               |
-| `CAPSULA_ASSISTANT_HISTORY_PAIRS`     | `8`                                 | user/assistant pairs in memory (1..64)             |
-| `CAPSULA_ASSISTANT_HISTORY_IDLE_MIN`  | `15`                                | Clear dialogue after inactivity                    |
-| `CAPSULA_ASSISTANT_VAD_THRESHOLD`     | `0.02`                              | Minimum RMS to start an utterance (0.001..0.5)     |
-| `CAPSULA_ASSISTANT_SILENCE_MS`        | `2500`                              | Silence before ending an utterance                 |
-| `CAPSULA_ASSISTANT_MIN_LISTEN_MS`     | `6000`                              | Minimum microphone time (<=60000)                  |
-| `CAPSULA_ASSISTANT_SPEECH_TIMEOUT_MS` | `6000`                              | Wait for first speech; `0` disables this wait      |
-| `CAPSULA_ASSISTANT_FOLLOWUP`          | `1`                                 | Listen again after the answer                      |
-| `CAPSULA_ASSISTANT_FOLLOWUP_GAP_MS`   | `200`                               | Pause after TTS before follow-up (<=2000)          |
+| `assistant_enabled`           | `1`                                 | Try to load keys at startup                        |
+| `assistant_env`               | `<data_dir>/config/assistant.env`   | Key file                                           |
+| `assistant_prompt_file`       | `<data_dir>/config/assistant_prompt.txt` | Editable system prompt                        |
+| `assistant_stt_url`           | `https://api.deepgram.com/v1/listen` | STT endpoint                                       |
+| `assistant_stt_model`         | `nova-3`                            | Deepgram model                                     |
+| `assistant_stt_language`      | `en`                                | Recognition language                               |
+| `assistant_llm_url`           | `https://api.deepseek.com/chat/completions` | OpenAI-compatible LLM endpoint           |
+| `assistant_llm_model`         | `deepseek-flash`                    | Model without thinking                            |
+| `assistant_tts_url`           | `https://api.deepgram.com/v2/speak` | TTS endpoint                                       |
+| `assistant_tts_model`         | `flux-hannah-en`                    | English Hannah voice (Flux)                        |
+| `assistant_mic_source`        | `speex`                             | Pulse source with AEC                              |
+| `assistant_sink`              | `awsm_sink`                         | Response sink                                      |
+| `assistant_max_record_s`      | `120`                               | Hard cap on recording (1..600)                     |
+| `assistant_stt_timeout_s`     | `30`                                | HTTP timeout for STT                               |
+| `assistant_llm_timeout_s`     | `30`                                | HTTP timeout for LLM                               |
+| `assistant_tts_timeout_s`     | `60`                                | HTTP timeout for TTS                               |
+| `assistant_history_pairs`     | `8`                                 | user/assistant pairs in memory (1..64)             |
+| `assistant_history_idle_min`  | `15`                                | Clear dialogue after inactivity                    |
+| `assistant_vad_threshold`     | `0.02`                              | Minimum RMS to start an utterance (0.001..0.5)     |
+| `assistant_silence_ms`        | `2500`                              | Silence before ending an utterance                 |
+| `assistant_min_listen_ms`     | `6000`                              | Minimum microphone time (<=60000)                  |
+| `assistant_speech_timeout_ms` | `6000`                              | Wait for first speech; `0` disables this wait      |
+| `assistant_followup`          | `1`                                 | Listen again after the answer                      |
+| `assistant_followup_gap_ms`   | `200`                               | Pause after TTS before follow-up (<=2000)          |
 
 `--dump-config` shows all these keys with their effective values (except
-secrets). The `CAPSULA_ASSISTANT_ENV` line may be empty: it prints the raw
+secrets). The `assistant_env` line may be empty: it prints the raw
 value before default path substitution, while the prompt path is printed
 already resolved. The dump can be used as the basis for `capsulad.conf`.
 
@@ -211,7 +211,7 @@ already resolved. The dump can be used as the basis for `capsulad.conf`.
 - HTTP requests. The client applies a minimum timeout of 1 s:
   `timeout.max(1)`. A value of 0 therefore means one second, not "no timeout".
   This is project-local logic, not `ureq` behaviour.
-- Start of speech. If `CAPSULA_ASSISTANT_SPEECH_TIMEOUT_MS` is greater than
+- Start of speech. If `assistant_speech_timeout_ms` is greater than
   zero, the daemon waits for first speech for `max(speech_timeout_ms,
   min_listen_ms)`. By default the minimum is 6 s even if a shorter timeout is
   configured. A value of 0 disables this timer; only the 120 s hard limit
@@ -245,9 +245,9 @@ Thresholds are derived from the background noise level and the speech level:
   0.8)`, where `margin = max(speech - noise, 0) * 0.25`.
 
 After silence is detected, the utterance ends after
-`CAPSULA_ASSISTANT_SILENCE_MS` (2500 ms by default), but not earlier than 20 ms.
+`assistant_silence_ms` (2500 ms by default), but not earlier than 20 ms.
 
-`CAPSULA_ASSISTANT_MIN_LISTEN_MS` (6 s by default) is the minimum time the
+`assistant_min_listen_ms` (6 s by default) is the minimum time the
 microphone stays open after a trigger or a follow-up restart. If VAD sees the
 end of an utterance earlier, the recording is not closed: the microphone stays
 open until the minimum has elapsed, and speech can open the utterance again.
@@ -274,7 +274,7 @@ This prevents the model from answering a previous question.
 
 ### 6.2. Follow-up
 
-After a successful answer, if `CAPSULA_ASSISTANT_FOLLOWUP=1` and the turn was
+After a successful answer, if `assistant_followup=1` and the turn was
 not cancelled, the daemon:
 
 1. Waits 200 ms.
@@ -288,7 +288,7 @@ The follow-up result depends on how processing goes:
   ends without an error;
 - The first trigger ended in silence: `listening_error` is played.
 
-`CAPSULA_ASSISTANT_FOLLOWUP=0` in the config disables repeated listening.
+`assistant_followup=0` in the config disables repeated listening.
 
 ## 7. LED, sound, and cancellation
 
