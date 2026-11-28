@@ -1,4 +1,4 @@
-//! `animctl` — stock animation diagnostics (spec 10.6/17.2).
+//! `capsulad animctl` — stock animation diagnostics (spec 10.6/17.2).
 //!
 //! Device-test conveniences (2026-11-20):
 //! - `--led` works on `seek`/`frame` too, not only `play`;
@@ -19,7 +19,7 @@ use capsulad::config::Config;
 use capsulad::led::Leds;
 
 #[derive(clap::Parser)]
-#[command(name = "animctl", about = "Stock LED animation diagnostics")]
+#[command(name = "capsulad animctl", about = "Stock LED animation diagnostics")]
 struct Args {
     #[command(subcommand)]
     cmd: Cmd,
@@ -94,23 +94,24 @@ fn install_signal_handlers() {
     }
 }
 
-fn main() {
-    let args: Args = clap::Parser::parse();
+pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+    let args: Args = clap::Parser::parse_from(argv);
     capsulad::logging::init("warn");
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("animctl: config error: {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
-    if let Err(e) = run(&cfg, args) {
+    if let Err(e) = run_cmd(&cfg, args) {
         eprintln!("animctl: {e}");
-        std::process::exit(1);
+        return 1;
     }
+    0
 }
 
-fn run(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
     install_signal_handlers();
     match args.cmd {
         Cmd::List { json } => {

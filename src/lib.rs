@@ -1,7 +1,8 @@
 //! `capsula` — Rust replacement for the local control plane of Capsula Large.
 //!
-//! One library crate powering `capsulad` and the diagnostic CLIs:
-//! `ledctl`, `animctl`, `touchctl`, `capplay`, `capbt` (spec section 7).
+//! One library crate powering the multicall `capsulad` binary: daemon mode by
+//! default, plus `ledctl`, `animctl`, `touchctl`, `capplay`, and `capbt`
+//! subcommands (spec section 7).
 //!
 //! Subsystem boundaries (spec 5.2):
 //! - [`config`]  — config file loading, small env whitelist, validation, defaults

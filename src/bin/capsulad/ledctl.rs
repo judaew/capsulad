@@ -1,4 +1,4 @@
-//! `ledctl` — LED diagnostics (spec 17.1).
+//! `capsulad ledctl` — LED diagnostics (spec 17.1).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -8,7 +8,7 @@ use capsulad::config::Config;
 use capsulad::led::{als::AmbientLight, Leds};
 
 #[derive(clap::Parser)]
-#[command(name = "ledctl", about = "Capsula LED diagnostics")]
+#[command(name = "capsulad ledctl", about = "Capsula LED diagnostics")]
 struct Args {
     #[command(subcommand)]
     cmd: Cmd,
@@ -54,21 +54,22 @@ enum Cmd {
     },
 }
 
-fn main() {
-    let args: Args = clap::Parser::parse();
+pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+    let args: Args = clap::Parser::parse_from(argv);
     capsulad::logging::init("info");
     install_signal_exit();
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("config error: {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
-    if let Err(e) = run(&cfg, args) {
+    if let Err(e) = run_cmd(&cfg, args) {
         eprintln!("ledctl: {e}");
-        std::process::exit(1);
+        return 1;
     }
+    0
 }
 
 /// Ctrl-C / SIGTERM must stop `ledctl light --watch` immediately. As with
@@ -87,7 +88,7 @@ fn install_signal_exit() {
     }
 }
 
-fn run(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
     let leds = Leds::from_config(cfg)?;
     match args.cmd {
         Cmd::Status { json } => {

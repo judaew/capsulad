@@ -88,9 +88,11 @@ package_release() {
     for b in $BINARIES; do
         [ -f "$RELEASE_DIR/$b" ] || fail "missing $RELEASE_DIR/$b"
     done
-    if [ -n "$(find "$RELEASE_DIR" -name '*adbd*' -print | head -n 1)" ]; then
-        fail "adbd found in release dir — refusing to package"
-    fi
+    for _nt in ${NEVER_TOUCH:-}; do
+        if [ -n "$(find "$RELEASE_DIR" -name "*$_nt*" -print | head -n 1)" ]; then
+            fail "protected file ($_nt) found in release dir — refusing to package"
+        fi
+    done
 
     # Keep the staged reference config in sync with the same daemon build.
     "$ROOT/deploy/generate-example-config.sh"

@@ -1,4 +1,4 @@
-//! `capbt` — Bluetooth CLI (spec 17.5). One-shot system bus connections;
+//! `capsulad capbt` — Bluetooth CLI (spec 17.5). One-shot system bus connections;
 //! pairing via an ephemeral agent on a distinct object path.
 
 use std::time::Duration;
@@ -11,7 +11,7 @@ use capsulad::bluetooth::devices::DeviceMap;
 use capsulad::config::Config;
 
 #[derive(Parser)]
-#[command(name = "capbt", about = "Bluetooth control via BlueZ D-Bus")]
+#[command(name = "capsulad capbt", about = "Bluetooth control via BlueZ D-Bus")]
 struct Args {
     #[command(subcommand)]
     cmd: Cmd,
@@ -58,31 +58,30 @@ enum Cmd {
     Status,
 }
 
-fn main() {
-    let args = Args::parse();
+pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+    let args = Args::parse_from(argv);
     capsulad::logging::init("warn");
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("capbt: config error: {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let code = match runtime.block_on(run(&cfg, args)) {
+    match runtime.block_on(run_cmd(&cfg, args)) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("capbt: {e}");
             1
         }
-    };
-    std::process::exit(code);
+    }
 }
 
-async fn run(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+async fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
     use capsulad::error::CapError;
     let conn = zbus::Connection::system()
         .await

@@ -158,7 +158,7 @@ Touch panel rotation and AVRCP commands change `mus_volume`.
 
 The D-Bus API is used to interact with BlueZ.
 
-The capbt utility provides Bluetooth control commands:
+The capsulad capbt utility provides Bluetooth control commands:
 
 - device discovery;
 - pairing;
@@ -167,14 +167,14 @@ The capbt utility provides Bluetooth control commands:
 
 ### 4.1. Pairing
 
-During `capbt pair` the utility temporarily registers its own BlueZ Agent1 at
+During `capsulad capbt pair` the utility temporarily registers its own BlueZ Agent1 at
 `/org/capsula/cli-agent`.
 
 After pairing, the utility tries to mark the device as trusted.
 
 ### 4.2. Device discovery
 
-`capbt scan` powers on the Bluetooth adapter if it is off, starts discovery,
+`capsulad capbt scan` powers on the Bluetooth adapter if it is off, starts discovery,
 and stops discovery when the operation completes.
 
 The full command list and arguments are in section 7 of [cli.md](cli.md).
@@ -194,6 +194,6 @@ Bluetooth audio transport that capsulad is supposed to handle.
 ## 6. Related components
 
 - [architecture.md](architecture.md) - overall daemon architecture.
-- [cli.md](cli.md) - capbt commands and their arguments.
+- [cli.md](cli.md) - capsulad capbt commands and their arguments.
 - [deployment.md](deployment.md) - configuration and startup of system
   services.

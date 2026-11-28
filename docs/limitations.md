@@ -70,6 +70,6 @@ deployment see [`deployment.md`](deployment.md).
   files from `deploy/` and binaries from `BINARIES` under
   `aarch64-unknown-linux-gnu/release/`; other files in the release directory
   are not included.
-- **`animctl`:** the 50 ms `SIG_CANCEL` poll in `Cmd::Play --led` is not an
+- **`capsulad animctl`:** the 50 ms `SIG_CANCEL` poll in `Cmd::Play --led` is not an
   accidental delay. A signal handler can safely work only with an atomic
   flag; condvar/notify directly from the handler is not async-signal-safe.

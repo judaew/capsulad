@@ -3,14 +3,20 @@
 # Paths are relative to the overlay upper root (after pivot_root these are
 # ordinary /usr/bin, /etc, ...). This file is sourced by install.sh/uninstall.sh.
 #
-# HARD RULE: usr/bin/adbd is NOT in any list and must never be added.
+# Names/paths that must never be copied, removed, or overwritten by deploy scripts.
+NEVER_TOUCH="adbd"
+
 # Some init files were written directly on the speaker to disable vendor
 # services; they are now ours too and are NEVER removed by uninstall.
 
-# Binaries in /usr/bin. capsulad-bt-loopback was removed from the repo:
+# Binaries in /usr/bin. capsulad is a multicall binary; the legacy standalone
+# diagnostic tools (ledctl, animctl, touchctl, capplay, capbt) are no longer
+# shipped. install/uninstall clean up stale standalone copies on upgrade.
+# capsulad-bt-loopback was removed from the repo:
 # A2DP AAC now belongs to the daemon itself (2026-11-23). uninstall keeps
 # legacy cleanup for devices where the old helper might still be running.
-BINARIES="capsulad ledctl animctl touchctl capplay capbt"
+BINARIES="capsulad"
+LEGACY_BINARIES="ledctl animctl touchctl capplay capbt"
 
 # /etc/init.d: our service; removed by uninstall.
 INITD_REMOVABLE="S97capsulad.sh"

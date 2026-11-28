@@ -4,11 +4,12 @@ revision: capsulad 1.0.1
 
 # CLI reference
 
-The project contains the `capsulad` daemon and five diagnostic utilities:
-ledctl, animctl, touchctl, capplay, and capbt. All six binaries are installed
-in `/usr/bin`.
+The project ships a single multicall binary, `capsulad`, installed in
+`/usr/bin`. By default it runs the daemon; diagnostic tools are available as
+subcommands: `capsulad ledctl`, `capsulad animctl`, `capsulad touchctl`,
+`capsulad capplay`, and `capsulad capbt`.
 
-The utilities work independently of the daemon and access system interfaces
+The tools work independently of the daemon and access system interfaces
 directly: sysfs, evdev, PulseAudio, and D-Bus. No Unix-socket IPC between
 processes is used, in line with the project architecture. The RFID I2C
 peripheral (`0x5a`) is not used by this project.
@@ -25,10 +26,10 @@ variables. See section 6 of [`architecture.md`](architecture.md).
 The log filter is configured separately: `CAPSULA_LOG` takes precedence over
 `RUST_LOG`. If neither variable is set, the default levels apply:
 
-| Binaries         | Level |
-|------------------|-------|
-| capsulad, ledctl | info  |
-| other utilities  | warn  |
+| Command(s)                              | Level |
+|-----------------------------------------|-------|
+| `capsulad` (daemon), `capsulad ledctl`  | info  |
+| other subcommands                       | warn  |
 
 The environment variables still in effect: `CAPSULA_CONFIG_FILE` (path to the
 active config), `CAPSULA_LOG` (log level), `CAPSULA_GAMMA`,
@@ -40,18 +41,18 @@ and do not appear in `--dump-config`.
 
 | Code | Meaning                                                                                             |
 |-----:|-----------------------------------------------------------------------------------------------------|
-|    0 | Success, including `capsulad --check` and `capplay --list-formats`.                                  |
+|    0 | Success, including `capsulad --check` and `capsulad capplay --list-formats`.                                  |
 |    1 | Runtime error: a subsystem failure in `--check`, daemon or utility initialisation/runtime failure.   |
 |    2 | Usage error: clap parse error, invalid config, invocation without required arguments.               |
-|    3 | touchctl: hy46 panel not found in live mode.                                                        |
-|  130 | Interrupted by SIGINT in ledctl and touchctl (128 + SIGINT).                                        |
+|    3 | capsulad touchctl: hy46 panel not found in live mode.                                                        |
+|  130 | Interrupted by SIGINT in capsulad ledctl and capsulad touchctl (128 + SIGINT).                                        |
 
 Additional code 2 cases:
 
-- all six utilities: config load or semantic validation error;
-- capplay: invocation without a file, `--stdin`, or `--list-formats`.
+- all CLI tools: config load or semantic validation error;
+- capsulad capplay: invocation without a file, `--stdin`, or `--list-formats`.
 
-Errors while playing a file or reading `--stdin` in capplay fall under code 1.
+Errors while playing a file or reading `--stdin` in capsulad capplay fall under code 1.
 `--list-formats` exits successfully with code 0.
 
 ### 1.1. Config error handling
@@ -107,12 +108,12 @@ in the check because this project does not use it.
 The installer calls `capsulad --check` as a hard prerequisite. See
 [`deployment.md`](deployment.md) for startup details.
 
-## 3. `ledctl`
+## 3. `capsulad ledctl`
 
 A utility for controlling and diagnosing LEDs and the ambient light sensor.
 
 ```sh
-ledctl <command> [args]
+capsulad ledctl <command> [args]
 ```
 
 | Command                                               | Purpose                                                                                                       |
@@ -142,22 +143,22 @@ For `light`:
 Examples:
 
 ```sh
-ledctl status --json
-ledctl off
-ledctl channel 0 128
-ledctl ring ff0000
-ledctl segment 3 '#336699'
-ledctl top ffffff
-ledctl all 102030
-ledctl progress 65 '#00ff88'
-ledctl test
-ledctl light
-ledctl light --raw
-ledctl light --watch=250 --json
-ledctl light --device /sys/bus/i2c/devices/2-0023/iio:device0
+capsulad ledctl status --json
+capsulad ledctl off
+capsulad ledctl channel 0 128
+capsulad ledctl ring ff0000
+capsulad ledctl segment 3 '#336699'
+capsulad ledctl top ffffff
+capsulad ledctl all 102030
+capsulad ledctl progress 65 '#00ff88'
+capsulad ledctl test
+capsulad ledctl light
+capsulad ledctl light --raw
+capsulad ledctl light --watch=250 --json
+capsulad ledctl light --device /sys/bus/i2c/devices/2-0023/iio:device0
 ```
 
-## 4. `animctl`
+## 4. `capsulad animctl`
 
 A utility for inspecting and playing stock LED animations. Without `--led` an
 animation is not shown physically, only as JSON Lines output (a single JSON
@@ -187,17 +188,17 @@ the env whitelist.
 Examples:
 
 ```sh
-animctl list
-animctl list --json
-animctl info BT_waiting
-animctl seek volume 50
-animctl frame BT_waiting 0 --led
-animctl play BT_intro --led
-animctl play BT_waiting --led --loop
-animctl play /usr/share/voice-agent/led/settings_enter.json --led
+capsulad animctl list
+capsulad animctl list --json
+capsulad animctl info BT_waiting
+capsulad animctl seek volume 50
+capsulad animctl frame BT_waiting 0 --led
+capsulad animctl play BT_intro --led
+capsulad animctl play BT_waiting --led --loop
+capsulad animctl play /usr/share/voice-agent/led/settings_enter.json --led
 ```
 
-## 5. `touchctl`
+## 5. `capsulad touchctl`
 
 A utility for diagnosing the touch panel and microphone toggle. By default it
 prints events in the same JSONL format the orchestrator uses.
@@ -221,14 +222,14 @@ then exits.
 Examples:
 
 ```sh
-touchctl --debug
-touchctl --human --count 20
-touchctl --mic-only --count 5
-touchctl --file capture.bin
-touchctl --file capture.bin --debug --human
+capsulad touchctl --debug
+capsulad touchctl --human --count 20
+capsulad touchctl --mic-only --count 5
+capsulad touchctl --file capture.bin
+capsulad touchctl --file capture.bin --debug --human
 ```
 
-## 6. `capplay`
+## 6. `capsulad capplay`
 
 A standalone player for checking the Symphonia -> PulseAudio audio chain
 without starting the daemon.
@@ -250,17 +251,17 @@ exits with code 2.
 Examples:
 
 ```sh
-capplay --list-formats
-capplay /usr/share/voice-agent/13_volume_touch.flac
-cat raw.pcm | capplay --stdin --rate 48000 --channels 2
+capsulad capplay --list-formats
+capsulad capplay /usr/share/voice-agent/13_volume_touch.flac
+cat raw.pcm | capsulad capplay --stdin --rate 48000 --channels 2
 ```
 
-## 7. `capbt`
+## 7. `capsulad capbt`
 
 A utility for one-shot operations with BlueZ over the system D-Bus.
 
 ```sh
-capbt [--json] <command> [args]
+capsulad capbt [--json] <command> [args]
 ```
 
 The global `--json` flag is supported by the list and status commands and may
@@ -287,17 +288,17 @@ pairable, discoverable) is available only in human-readable output.
 Examples:
 
 ```sh
-capbt list
-capbt --json status
-capbt on
-capbt discoverable on
-capbt scan 10
-capbt pair AA:BB:CC:DD:EE:FF
-capbt trust AA:BB:CC:DD:EE:FF
-capbt connect AA:BB:CC:DD:EE:FF
-capbt play
-capbt next
-capbt disconnect AA:BB:CC:DD:EE:FF
+capsulad capbt list
+capsulad capbt --json status
+capsulad capbt on
+capsulad capbt discoverable on
+capsulad capbt scan 10
+capsulad capbt pair AA:BB:CC:DD:EE:FF
+capsulad capbt trust AA:BB:CC:DD:EE:FF
+capsulad capbt connect AA:BB:CC:DD:EE:FF
+capsulad capbt play
+capsulad capbt next
+capsulad capbt disconnect AA:BB:CC:DD:EE:FF
 ```
 
 ### 7.1. Command specifics
@@ -315,7 +316,7 @@ capbt disconnect AA:BB:CC:DD:EE:FF
 - The utility registers a temporary Agent1 at `/org/capsula/cli-agent`, pairs,
   then unregisters the agent and tries to set `Trusted=true`.
 - A failure to set trust is ignored, so the device may remain untrusted after
-  pairing. Its state can be checked with `capbt status`.
+  pairing. Its state can be checked with `capsulad capbt status`.
 - If capsulad is running, its pairing-window policy also affects whether
   requests are accepted. For pairing from the speaker, a triple tap on the
   touch panel is recommended.

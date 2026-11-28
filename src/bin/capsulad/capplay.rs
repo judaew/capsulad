@@ -1,10 +1,10 @@
-//! `capplay` — standalone file/PCM player (spec 17.4).
+//! `capsulad capplay` — standalone file/PCM player (spec 17.4).
 
 use capsulad::config::Config;
 
 #[derive(clap::Parser)]
 #[command(
-    name = "capplay",
+    name = "capsulad capplay",
     about = "Decode and play audio via Symphonia + PulseAudio"
 )]
 struct Args {
@@ -24,23 +24,24 @@ struct Args {
     list_formats: bool,
 }
 
-fn main() {
-    let args: Args = clap::Parser::parse();
+pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+    let args: Args = clap::Parser::parse_from(argv);
     capsulad::logging::init("warn");
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("capplay: config error: {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
-    if let Err(e) = run(&cfg, args) {
+    if let Err(e) = run_cmd(&cfg, args) {
         eprintln!("capplay: {e}");
-        std::process::exit(1);
+        return 1;
     }
+    0
 }
 
-fn run(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
     if args.list_formats {
         println!("containers/codecs (Symphonia, pure Rust):");
         println!("  flac, mp3, ogg-vorbis, ogg-opus (symphonia-opus), wav/pcm, m4a-aac-lc, alac");

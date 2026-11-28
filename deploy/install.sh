@@ -11,21 +11,22 @@ STAGE="${1:-/tmp/capsula-install}"
 BINDIR=/usr/bin
 INITDIR=/etc/init.d
 SERVICE="$INITDIR/S97capsulad.sh"
-RUST_BINARIES="capsulad ledctl animctl touchctl capplay capbt"
+RUST_BINARIES="capsulad"
 
 fail() { echo "install FAILED: $1" >&2; exit 1; }
 
-# Manifest guard: adbd and anything outside the manifest can never become
-# a copy or delete target.
+# Guard: refuse protected names/paths and basic traversal mistakes.
 guard_name() {
-    case "$1" in
-        adbd|*adbd*|*/*|.|..) fail "refusing unsafe name: $1" ;;
-    esac
+    case "$1" in ''|.|..|*/*) fail "refusing unsafe name: $1" ;; esac
+    for _nt in ${NEVER_TOUCH:-}; do
+        case "$1" in *$_nt*) fail "refusing protected name: $1 ($_nt)" ;; esac
+    done
 }
 guard_rel() {
-    case "$1" in
-        *adbd*|/*|..|../*|*/../*|*/*..*) fail "refusing unsafe path: $1" ;;
-    esac
+    case "$1" in ''|/*|..|../*|*/../*|*/*..*) fail "refusing unsafe path: $1" ;; esac
+    for _nt in ${NEVER_TOUCH:-}; do
+        case "$1" in *$_nt*) fail "refusing protected path: $1 ($_nt)" ;; esac
+    done
 }
 
 restart_pulseaudio() {
@@ -85,12 +86,6 @@ if pgrep -x capsulad >/dev/null 2>&1; then
     killall capsulad 2>/dev/null || true
     sleep 1
 fi
-# Upgrade from the 2026-11-22 loopback build: the old service stop above
-# already handled the common case; this catches a stale helper as well.
-if pgrep -f '/usr/bin/capsulad-bt-loopback' >/dev/null 2>&1; then
-    killall capsulad-bt-loopback 2>/dev/null || true
-fi
-rm -f /var/run/capsulad-bt-loopback.pid
 
 # 3. Data dirs (not removed by uninstall).
 for d in $DATA_DIRS; do
@@ -108,7 +103,7 @@ if [ ! -e "$SYS_VOLUME_FILE" ]; then
     chmod 644 "$SYS_VOLUME_FILE"
 fi
 
-# 4. Binaries (A2DP AAC data plane lives in capsulad itself).
+# 4. Binaries.
 for b in $BINARIES; do
     guard_name "$b"
     cp -f "$STAGE/$b" "$BINDIR/$b"

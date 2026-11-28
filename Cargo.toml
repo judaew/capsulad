@@ -11,31 +11,17 @@ authors = ["capsula project"]
 name = "capsulad"
 path = "src/lib.rs"
 
-# Thin diagnostic/CLI binaries; all logic lives in the `capsulad` library.
-[[bin]]
-name = "ledctl"
-path = "src/bin/ledctl.rs"
-[[bin]]
-name = "animctl"
-path = "src/bin/animctl.rs"
-[[bin]]
-name = "touchctl"
-path = "src/bin/touchctl.rs"
-[[bin]]
-name = "capplay"
-path = "src/bin/capplay.rs"
-[[bin]]
-name = "capbt"
-path = "src/bin/capbt.rs"
+# Multicall binary: daemon mode by default, plus `capsulad <tool>` subcommands
+# (ledctl, animctl, touchctl, capplay, capbt). All logic lives in the library.
 [[bin]]
 name = "capsulad"
-path = "src/bin/capsulad.rs"
+path = "src/bin/capsulad/main.rs"
 
 [dependencies]
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal", "process", "io-util", "net"] }
+tokio = { version = "1", features = ["rt", "macros", "sync", "time", "signal", "process"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "object-manager", "tracing", "comms"] }
 evdev = "0.13"
-symphonia = { version = "0.6", default-features = true, features = ["isomp4", "aac", "alac", "mp3"] }
+symphonia = { version = "0.6", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav"] }
 symphonia-opus = "0.1"
 libloading = "0.8"
 clap = { version = "4", features = ["derive"] }

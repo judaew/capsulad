@@ -38,6 +38,6 @@ driver. The path
 `sysmon` does not exist on the speaker.
 
 **Decision:** raw I2C support was not added because it would require a
-separate driver. The supported BH1750 sensor (`0x23`) is read by `ledctl
+separate driver. The supported BH1750 sensor (`0x23`) is read by `capsulad ledctl
 light` (see [`cli.md`](cli.md) and
 [`device-constants.md`](device-constants.md)).

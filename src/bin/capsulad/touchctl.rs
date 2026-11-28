@@ -1,4 +1,4 @@
-//! `touchctl` — touch/mic diagnostics (spec 11.6).
+//! `capsulad touchctl` — touch/mic diagnostics (spec 11.6).
 
 use std::sync::mpsc::{channel, TryRecvError};
 
@@ -8,7 +8,7 @@ use capsulad::touch::device::TouchStreamEvent;
 use capsulad::touch::discovery::discover;
 
 #[derive(clap::Parser)]
-#[command(name = "touchctl", about = "Touch panel and mic switch diagnostics")]
+#[command(name = "capsulad touchctl", about = "Touch panel and mic switch diagnostics")]
 struct Args {
     /// Human-readable output instead of JSON Lines.
     #[arg(long)]
@@ -27,21 +27,22 @@ struct Args {
     file: Option<String>,
 }
 
-fn main() {
-    let args: Args = clap::Parser::parse();
+pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+    let args: Args = clap::Parser::parse_from(argv);
     capsulad::logging::init("warn");
     install_signal_exit();
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("touchctl: config error: {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
-    if let Err(e) = run(&cfg, args) {
+    if let Err(e) = run_cmd(&cfg, args) {
         eprintln!("touchctl: {e}");
-        std::process::exit(1);
+        return 1;
     }
+    0
 }
 
 /// Ctrl-C / SIGTERM must terminate the tool immediately (device report
@@ -61,7 +62,7 @@ fn install_signal_exit() {
     }
 }
 
-fn run(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
     let disc = discover(&cfg.input_dir)?;
     if args.debug {
         for (path, name) in &disc.scanned {

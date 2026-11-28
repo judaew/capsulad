@@ -24,9 +24,9 @@ if [ -d "$SRC" ]; then
     DEPLOY="$ROOT"
     "$ROOT/generate-example-config.sh"
     for b in $BINARIES; do
-        case "$b" in
-            adbd|*adbd*) fail "refusing to stage adbd" ;;
-        esac
+        for _nt in ${NEVER_TOUCH:-}; do
+            case "$b" in *$_nt*) fail "refusing to stage protected binary: $b ($_nt)" ;; esac
+        done
         [ -f "$SRC/$b" ] || fail "missing $SRC/$b"
         cp "$SRC/$b" "$STAGE/$b"
     done
@@ -49,9 +49,9 @@ else
     DEPLOY=$(dirname "$INSTALL_SH")
 
     for b in $BINARIES; do
-        case "$b" in
-            adbd|*adbd*) fail "refusing to stage adbd" ;;
-        esac
+        for _nt in ${NEVER_TOUCH:-}; do
+            case "$b" in *$_nt*) fail "refusing to stage protected binary: $b ($_nt)" ;; esac
+        done
         candidate="$DEPLOY/aarch64-unknown-linux-gnu/release/$b"
         if [ -f "$candidate" ]; then
             found=$candidate
@@ -73,10 +73,12 @@ for f in install.sh uninstall.sh files.manifest; do
     cp "$DEPLOY/$f" "$STAGE/$f"
 done
 
-# Final guard: nothing named adbd may ever reach the device stage.
-if [ -n "$(find "$STAGE" -type f -name '*adbd*' -print | head -n 1)" ]; then
-    fail "adbd found in stage — aborting"
-fi
+# Final guard: nothing protected may ever reach the device stage.
+for _nt in ${NEVER_TOUCH:-}; do
+    if [ -n "$(find "$STAGE" -type f -name "*$_nt*" -print | head -n 1)" ]; then
+        fail "protected file ($_nt) found in stage — aborting"
+    fi
+done
 
 echo "== pushing to device =="
 # `adb push DIR EXISTING_DIR` nests DIR inside EXISTING_DIR instead of
@@ -88,4 +90,4 @@ adb push "$STAGE" /tmp/capsula-install
 echo "== running installer =="
 adb shell "sh /tmp/capsula-install/install.sh /tmp/capsula-install"
 echo "== verifying =="
-adb shell "capsulad --version && ledctl status || true"
+adb shell "capsulad --version && capsulad ledctl status || true"

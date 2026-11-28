@@ -19,29 +19,29 @@ struct Args {
     version: bool,
 }
 
-fn main() {
-    let args = Args::parse();
+pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+    let args = Args::parse_from(argv);
     if args.version {
         println!("capsulad {}", env!("CARGO_PKG_VERSION"));
-        return;
+        return 0;
     }
     capsulad::logging::init("info");
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("capsulad: config error: {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
     if args.dump_config {
         print!("{cfg}");
-        return;
+        return 0;
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
-    let code = runtime.block_on(async move {
+    runtime.block_on(async move {
         if args.check {
             if let Err(e) = capsulad::daemon::orchestrator::check(&cfg).await {
                 eprintln!("capsulad: check failed: {e}");
@@ -62,6 +62,5 @@ fn main() {
                 1
             }
         }
-    });
-    std::process::exit(code);
+    })
 }

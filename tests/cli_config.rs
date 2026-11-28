@@ -20,23 +20,17 @@ fn invalid_config() -> std::path::PathBuf {
 #[test]
 fn bad_config_exits_two_in_all_cli_tools() {
     let config = invalid_config();
-    let cases: &[(&str, &[&str], &str)] = &[
-        (
-            "capplay",
-            &["--list-formats"],
-            env!("CARGO_BIN_EXE_capplay"),
-        ),
-        (
-            "touchctl",
-            &["--human", "--count", "1"],
-            env!("CARGO_BIN_EXE_touchctl"),
-        ),
-        ("animctl", &["list"], env!("CARGO_BIN_EXE_animctl")),
-        ("capbt", &["status"], env!("CARGO_BIN_EXE_capbt")),
+    let capsulad = env!("CARGO_BIN_EXE_capsulad");
+    let cases: &[(&str, &[&str])] = &[
+        ("capplay", &["capplay", "--list-formats"]),
+        ("touchctl", &["touchctl", "--human", "--count", "1"]),
+        ("animctl", &["animctl", "list"]),
+        ("capbt", &["capbt", "status"]),
+        ("ledctl", &["ledctl", "status"]),
     ];
 
-    for (name, args, bin) in cases {
-        let out = Command::new(bin)
+    for (name, args) in cases {
+        let out = Command::new(capsulad)
             .args(*args)
             .env("CAPSULA_CONFIG_FILE", &config)
             .output()

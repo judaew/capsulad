@@ -12,15 +12,18 @@ INITDIR=/etc/init.d
 
 fail() { echo "uninstall FAILED: $1" >&2; exit 1; }
 
+# Guard: refuse protected names/paths and basic traversal mistakes.
 guard_name() {
-    case "$1" in
-        adbd|*adbd*|*/*|.|..) fail "refusing unsafe name: $1" ;;
-    esac
+    case "$1" in ''|.|..|*/*) fail "refusing unsafe name: $1" ;; esac
+    for _nt in ${NEVER_TOUCH:-}; do
+        case "$1" in *$_nt*) fail "refusing protected name: $1 ($_nt)" ;; esac
+    done
 }
 guard_rel() {
-    case "$1" in
-        *adbd*|/*|..|../*|*/../*|*/*..*) fail "refusing unsafe path: $1" ;;
-    esac
+    case "$1" in ''|/*|..|../*|*/../*|*/*..*) fail "refusing unsafe path: $1" ;; esac
+    for _nt in ${NEVER_TOUCH:-}; do
+        case "$1" in *$_nt*) fail "refusing protected path: $1 ($_nt)" ;; esac
+    done
 }
 
 # 1. Stop only our own processes (exact names, no wildcards).
@@ -44,6 +47,11 @@ rm -f /var/run/capsulad.pid /var/run/capsulad-bt-loopback.pid
 
 # 2. Remove binaries from the manifest.
 for b in $BINARIES; do
+    guard_name "$b"
+    rm -f "$BINDIR/$b"
+done
+# Remove legacy standalone diagnostic binaries from older installs.
+for b in ${LEGACY_BINARIES:-}; do
     guard_name "$b"
     rm -f "$BINDIR/$b"
 done
