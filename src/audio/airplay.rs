@@ -157,14 +157,18 @@ impl AirplayService {
             volume_db: Mutex::new(0.0),
         });
         let handler = Arc::new(Handler { shared });
-        let mut server = RaopServer::builder()
+        let mut builder = RaopServer::builder()
             .name(cfg.airplay_name.clone())
             .port(cfg.airplay_port)
             .advertise_encryption([
                 Ap1Encryption::None,
                 Ap1Encryption::Rsa,
                 Ap1Encryption::FairPlay,
-            ])
+            ]);
+        if let Some(hwaddr) = read_hwaddr() {
+            builder = builder.hwaddr(hwaddr);
+        }
+        let mut server = builder
             .build(handler)
             .map_err(|e| CapError::Config(format!("AirPlay server build: {e}")))?;
         server
@@ -179,6 +183,28 @@ impl AirplayService {
         self.server.stop().await;
         tracing::info!("AirPlay receiver stopped");
     }
+}
+
+fn read_hwaddr() -> Option<Vec<u8>> {
+    for iface in ["wlan0", "eth0"] {
+        let path = format!("/sys/class/net/{iface}/address");
+        let Ok(mac) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let bytes: Result<Vec<u8>, _> = mac
+            .trim()
+            .split(':')
+            .map(|b| u8::from_str_radix(b, 16))
+            .collect();
+        let Ok(bytes) = bytes else {
+            continue;
+        };
+        if bytes.len() == 6 {
+            tracing::debug!(iface, ?bytes, "AirPlay using interface hwaddr");
+            return Some(bytes);
+        }
+    }
+    None
 }
 
 /// Convert AirPlay volume dB (0..-144, -144 mute) to 0..100% for mus_volume.
