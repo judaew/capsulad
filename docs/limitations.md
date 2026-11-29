@@ -9,7 +9,9 @@ the project, and the remaining technical debt with a plan for simplification.
 
 ## v1 boundaries (deliberate choices)
 
-- No wake word: the assistant only works with `long_press`.
+- Wake word is optional and disabled by default. Model files are supplied by
+  the operator and are never bundled or downloaded. Without them, the assistant
+  works only with `long_press`.
 - Only A2DP AAC-LC is supported. SBC (XQ), aptX (HD), LADC, and OEM codecs are
   not implemented; the PulseAudio Bluetooth module (with SBC) and loopback
   are deliberately not loaded.
@@ -32,8 +34,9 @@ the project, and the remaining technical debt with a plan for simplification.
   return; a green run does not guarantee the assets are present. `bluez_dbus`
   is likewise skipped without `dbus-daemon`.
 - There is no E2E assistant test with live HTTP requests. Key parsing,
-  history, WAV, VAD, and music restoration logic are covered, but not the
-  whole `long_press -> STT -> LLM -> TTS -> cleanup` chain.
+  history, WAV, VAD, wake word score logic, and music restoration logic are
+  covered, but not the whole
+  `trigger -> STT -> LLM -> TTS -> cleanup` chain on the device.
 - The installer is not atomic and does not verify binary checksums.
 - Boot regression testing across multiple reboots is done manually.
 

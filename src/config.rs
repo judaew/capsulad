@@ -125,6 +125,25 @@ pub struct Config {
     pub assistant_followup: bool,
     /// Short gap after TTS before the follow-up recorder starts (speaker tail).
     pub assistant_followup_gap_ms: u64,
+
+    /// openWakeWord trigger. Disabled by default: the ONNX model files are
+    /// supplied by the operator and are never shipped in the repository.
+    pub assistant_wakeword_enabled: bool,
+    /// Empty = derive from `data_dir/wakeword`.
+    pub assistant_wakeword_dir: PathBuf,
+    /// Classifier file inside the wake word directory. The user places this
+    /// ONNX file manually; no classifier is bundled or downloaded.
+    pub assistant_wakeword_model: String,
+    /// Average score needed for a falling-edge trigger.
+    pub assistant_wakeword_threshold: f32,
+    /// Positive frames required inside the score window (1..12).
+    pub assistant_wakeword_min_hits: u32,
+    /// Raw PCM RMS below which the expensive embedding model is skipped and a
+    /// precomputed silence embedding is reused. The mel frontend still runs,
+    /// so lookback and the first sounds of a trigger are kept. 0 disables the filter.
+    pub assistant_wakeword_vad_rms: f32,
+    /// Minimum gap between two wake word triggers.
+    pub assistant_wakeword_cooldown_ms: u64,
 }
 
 impl Default for Config {
@@ -190,6 +209,13 @@ impl Default for Config {
             assistant_speech_timeout_ms: 6000,
             assistant_followup: true,
             assistant_followup_gap_ms: 200,
+            assistant_wakeword_enabled: false,
+            assistant_wakeword_dir: PathBuf::new(),
+            assistant_wakeword_model: String::new(),
+            assistant_wakeword_threshold: 0.5,
+            assistant_wakeword_min_hits: 3,
+            assistant_wakeword_vad_rms: 800.0,
+            assistant_wakeword_cooldown_ms: 2000,
         }
     }
 }
@@ -313,6 +339,31 @@ impl fmt::Display for Config {
             "assistant_followup_gap_ms",
             self.assistant_followup_gap_ms
         );
+        put!(
+            "assistant_wakeword_enabled",
+            u8::from(self.assistant_wakeword_enabled)
+        );
+        put!(
+            "assistant_wakeword_dir",
+            self.assistant_wakeword_dir.display()
+        );
+        put!("assistant_wakeword_model", &self.assistant_wakeword_model);
+        put!(
+            "assistant_wakeword_threshold",
+            self.assistant_wakeword_threshold
+        );
+        put!(
+            "assistant_wakeword_min_hits",
+            self.assistant_wakeword_min_hits
+        );
+        put!(
+            "assistant_wakeword_vad_rms",
+            self.assistant_wakeword_vad_rms
+        );
+        put!(
+            "assistant_wakeword_cooldown_ms",
+            self.assistant_wakeword_cooldown_ms
+        );
         for (k, v) in kv {
             writeln!(f, "{k}={v}")?;
         }
@@ -428,6 +479,17 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         }
         "assistant_followup" => cfg.assistant_followup = parse_bool01(key, v)?,
         "assistant_followup_gap_ms" => cfg.assistant_followup_gap_ms = parse_u64(key, v)?,
+        "assistant_wakeword_enabled" => cfg.assistant_wakeword_enabled = parse_bool01(key, v)?,
+        "assistant_wakeword_dir" => cfg.assistant_wakeword_dir = PathBuf::from(v),
+        "assistant_wakeword_model" => cfg.assistant_wakeword_model = v.to_string(),
+        "assistant_wakeword_threshold" => {
+            cfg.assistant_wakeword_threshold = parse_f64(key, v)? as f32
+        }
+        "assistant_wakeword_min_hits" => cfg.assistant_wakeword_min_hits = parse_u32(key, v)?,
+        "assistant_wakeword_vad_rms" => {
+            cfg.assistant_wakeword_vad_rms = parse_f64(key, v)? as f32
+        }
+        "assistant_wakeword_cooldown_ms" => cfg.assistant_wakeword_cooldown_ms = parse_u64(key, v)?,
         _ => {
             return Err(format!("unknown key '{key}' from {source}"));
         }
@@ -585,6 +647,31 @@ impl Config {
                 "ASSISTANT_HISTORY_PAIRS out of 1..64".into(),
             ));
         }
+        if !(0.05..=0.95).contains(&self.assistant_wakeword_threshold) {
+            return Err(CapError::Config(
+                "assistant_wakeword_threshold out of 0.05..0.95".into(),
+            ));
+        }
+        if !(1..=12).contains(&self.assistant_wakeword_min_hits) {
+            return Err(CapError::Config(
+                "assistant_wakeword_min_hits out of 1..12".into(),
+            ));
+        }
+        if !(0.0..=20_000.0).contains(&self.assistant_wakeword_vad_rms) {
+            return Err(CapError::Config(
+                "assistant_wakeword_vad_rms out of 0..20000".into(),
+            ));
+        }
+        if self.assistant_wakeword_cooldown_ms > 60_000 {
+            return Err(CapError::Config(
+                "assistant_wakeword_cooldown_ms out of 0..60000".into(),
+            ));
+        }
+        if self.assistant_wakeword_enabled && self.assistant_wakeword_model.trim().is_empty() {
+            return Err(CapError::Config(
+                "assistant_wakeword_model must not be empty when wake word is enabled".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -615,6 +702,17 @@ impl Config {
             self.data_dir.join("config").join("assistant_prompt.txt")
         } else {
             self.assistant_prompt_file.clone()
+        }
+    }
+
+    /// Directory with the three ONNX files used by the wake word detector.
+    /// Empty config value follows `data_dir`. Models are supplied by the
+    /// operator and are never stored in the repository.
+    pub fn assistant_wakeword_dir(&self) -> PathBuf {
+        if self.assistant_wakeword_dir.as_os_str().is_empty() {
+            self.data_dir.join("wakeword")
+        } else {
+            self.assistant_wakeword_dir.clone()
         }
     }
 }
@@ -687,6 +785,49 @@ mod tests {
             "https://api.deepseek.com/chat/completions"
         );
         assert_eq!(cfg.assistant_llm_model, "deepseek-flash");
+        assert!(!cfg.assistant_wakeword_enabled);
+        assert!(cfg.assistant_wakeword_model.is_empty());
+        assert_eq!(cfg.assistant_wakeword_threshold, 0.5);
+        assert_eq!(cfg.assistant_wakeword_min_hits, 3);
+        assert_eq!(cfg.assistant_wakeword_vad_rms, 800.0);
+        assert_eq!(cfg.assistant_wakeword_cooldown_ms, 2000);
+        assert_eq!(
+            cfg.assistant_wakeword_dir(),
+            PathBuf::from("/data/capsula/wakeword")
+        );
+    }
+
+    #[test]
+    fn wakeword_keys_are_parsed_and_bounded() {
+        let mut cfg = Config::default();
+        apply_key(&mut cfg, "assistant_wakeword_enabled", "1", "test").unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_dir", "/models/oww", "test").unwrap();
+        apply_key(
+            &mut cfg,
+            "assistant_wakeword_model",
+            "my_classifier.onnx",
+            "test",
+        )
+        .unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_threshold", "0.5", "test").unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_min_hits", "4", "test").unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_vad_rms", "700", "test").unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_cooldown_ms", "1500", "test").unwrap();
+        cfg.validate().unwrap();
+        assert!(cfg.assistant_wakeword_enabled);
+        assert_eq!(cfg.assistant_wakeword_dir(), PathBuf::from("/models/oww"));
+        assert_eq!(cfg.assistant_wakeword_model, "my_classifier.onnx");
+        assert_eq!(cfg.assistant_wakeword_threshold, 0.5);
+        assert_eq!(cfg.assistant_wakeword_min_hits, 4);
+        assert_eq!(cfg.assistant_wakeword_vad_rms, 700.0);
+        assert_eq!(cfg.assistant_wakeword_cooldown_ms, 1500);
+
+        apply_key(&mut cfg, "assistant_wakeword_threshold", "1.5", "test").unwrap();
+        assert!(cfg.validate().is_err());
+        apply_key(&mut cfg, "assistant_wakeword_threshold", "0.5", "test").unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_min_hits", "4", "test").unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_vad_rms", "20001", "test").unwrap();
+        assert!(cfg.validate().is_err());
     }
 
     #[test]

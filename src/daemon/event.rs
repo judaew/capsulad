@@ -18,6 +18,9 @@ pub enum DaemonEvent {
     RotateEnd,
     /// Input thread lost its device (reconnect handled by touch module).
     InputLost(String),
+    /// openWakeWord classifier fired; uses the same assistant flow as a
+    /// `long_press`.
+    WakeWord,
 }
 
 impl From<Gesture> for DaemonEvent {

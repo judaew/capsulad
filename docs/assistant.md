@@ -4,17 +4,18 @@ revision: capsulad 1.0.1
 
 # Voice assistant
 
-The assistant is activated by the `long_press` gesture (holding for >= 700 ms
-within 60 px). This is the only activation method in v1: no wake word is
-implemented. There were plans to use the stock TFLite model (trained for the
-word "Марусю"), but it could not be adapted for this project. Here, request
-processing happens in the cloud. Only VAD and audio playback run locally.
+The assistant can be activated by the `long_press` gesture (holding for >= 700 ms
+within 60 px) or by an optional openWakeWord trigger. Both run the same assistant
+flow. Wake word detection is disabled by default: the ONNX models are supplied
+by the operator and are never stored in this repository. The stock TFLite model
+(trained for the word "Марусю") was not usable here. Request processing happens
+in the cloud. Wake word inference, VAD, and audio playback run locally.
 
 ## 1. Pipeline
 
 ### 1.1. Activation
 
-After a `long_press` the daemon:
+After a trigger (`long_press` or wake word) the daemon:
 
 1. Starts the `listening_start` LED animation (`LedOwner::Assistant`);
 2. Plays `03_listening_start_touch.flac`;
@@ -27,7 +28,9 @@ After a `long_press` the daemon:
 5. Pauses local playback through MusicLane, remembering whether the queue was
    playing.
 
-The A2DP transport stays connected throughout.
+The A2DP transport stays connected throughout. Both triggers call the same
+`trigger_assistant()` path in the orchestrator, so LED, sound, ducking, STT,
+LLM, TTS, and cleanup behave identically.
 
 See section 2.6 in [bluetooth.md](bluetooth.md).
 
@@ -43,7 +46,9 @@ The six physical microphones are processed in PulseAudio: capsulad receives an
 already beamformed mono stream and does no mixing of its own. The WAV for STT
 declares exactly 16 kHz / 1 channel, as Deepgram expects.
 
-Adaptive VAD detects the boundaries of the voice request.
+Adaptive VAD detects the boundaries of the voice request. The same continuous
+mic keeper stream also feeds the optional wake word detector; VAD is applied
+only to the request recorder, never before the detector.
 
 ### 1.3. Request recognition
 
@@ -79,7 +84,7 @@ During playback:
 ### 1.6. Follow-up
 
 After an answer, the assistant can accept another request without another
-`long_press`.
+trigger.
 
 To do so, it plays the same acknowledgement signal and starts a new audio
 capture cycle.
@@ -134,6 +139,7 @@ If the file is missing or required keys are unset:
 - the daemon writes a warning to the log;
 - `long_press` remains available only as a UI effect, without starting a voice
   request;
+- the wake word watcher is not started even if it is enabled in the config;
 - `capsulad --check` reports `voice assistant: unavailable (...)` without
   revealing secrets, but still succeeds: keys are not fatal for the check.
 
@@ -200,6 +206,13 @@ installed as `/data/capsula/config/capsulad-example.conf`.
 | `assistant_speech_timeout_ms` | `6000`                              | Wait for first speech; `0` disables this wait      |
 | `assistant_followup`          | `1`                                 | Listen again after the answer                      |
 | `assistant_followup_gap_ms`   | `200`                               | Pause after TTS before follow-up (<=2000)          |
+| `assistant_wakeword_enabled`  | `0`                                 | Enable openWakeWord trigger                        |
+| `assistant_wakeword_dir`      | `<data_dir>/wakeword`                | Directory with the three ONNX files                |
+| `assistant_wakeword_model`    | `(empty)`                            | Classifier file supplied by the user               |
+| `assistant_wakeword_threshold`| `0.5`                               | Trigger threshold (0.05..0.95)                     |
+| `assistant_wakeword_min_hits` | `3`                                  | Positive frames needed in the score window (1..12)  |
+| `assistant_wakeword_vad_rms` | `800`                                | Skip embedding below this raw PCM RMS (0..20000; 0 disables) |
+| `assistant_wakeword_cooldown_ms` | `2000`                           | Minimum gap between triggers (<=60000)             |
 
 `--dump-config` shows all these keys with their effective values (except
 secrets). The `assistant_env` line may be empty: it prints the raw
@@ -228,7 +241,9 @@ Capture reads audio in blocks of 320 samples (20 ms at 16 kHz).
 
 A separate keeper stream continuously reads from the PulseAudio source
 `speex`. This avoids the problem where the first recording after startup,
-without an active consumer, was about five times quieter.
+without an active consumer, was about five times quieter. When wake word is
+enabled, this stream also supplies raw 16 kHz mono PCM to the detector; no
+second Pulse capture stream is opened.
 
 Before STT, quiet recordings (peak below 12000) are amplified to a peak of
 about 24000, but by no more than a factor of 4.
@@ -314,9 +329,9 @@ There are two cancellation mechanisms:
 - A normal Tap sets the cancel flag and clears sounds and LEDs. The task is
   not interrupted with `abort()`, so it can perform cleanup: unmute and
   restore playback.
-- A new long_press or shutdown calls `abort()`. The orchestrator separately
-  releases the LED owner and stops sounds. The playback state of the previous
-  turn is preserved for later restoration.
+- A new `long_press`, a wake word trigger, or shutdown calls `abort()`. The
+  orchestrator separately releases the LED owner and stops sounds. The playback
+  state of the previous turn is preserved for later restoration.
 
 Cancellation is checked between blocking stages. During an HTTP request it
 therefore takes effect only after the request finishes or times out.
@@ -372,20 +387,109 @@ pactl list short sinks | grep awsm_sink
 ```
 
 `capsulad --check` checks for keys and reports the voice assistant status:
-`keys present` or `unavailable`. Missing keys do not make the check fatal.
+`keys present` or `unavailable`. It also reports whether the wake word models
+load successfully. Missing keys or models do not make the check fatal.
 
 ### 9.1. Manual end-to-end test
 
 The full cycle with real API keys is verified on the device:
 
-1. Trigger the assistant with `long_press` and say nothing.
+1. Trigger the assistant with `long_press` (or the configured wake word) and
+   say nothing.
 2. Make sure `listening_error` appears.
 3. Check that music playing before the trigger resumed.
 4. Check the log for `assistant thinking LED started` and
    `assistant follow-up acknowledgement played`.
+5. For wake word, check the log for `wake word trigger` and make sure TTS output
+   does not trigger a second turn.
 
 Automated tests cover config parsing, conversation history, WAV, RMS/VAD, and
 playback restoration policy. There is no end-to-end test with real HTTP
 requests.
 
 For details see [`testing.md`](testing.md).
+
+## 10. Wake word
+
+Wake word detection is optional and disabled by default. Inference runs locally
+through `tract-onnx`; there is no `cpal`, ALSA dependency from the detector, or
+native ONNX Runtime. The detector uses the mic keeper's continuous 16 kHz mono
+stream, so no extra Pulse source is opened. A cheap RMS prefilter skips the
+expensive embedding model on quiet chunks without truncating the score history.
+
+The frontend consumes 1280-sample (80 ms) chunks. A trigger is reported when at
+least `assistant_wakeword_min_hits` scores in the recent window are above
+`assistant_wakeword_threshold`, their average is above the threshold, and the
+current score falls below 0.1. `assistant_wakeword_cooldown_ms` limits repeated
+triggers. Detection is
+paused while an assistant turn owns the microphone, so TTS output cannot
+trigger another turn; the score history is reset and a fresh cooldown starts
+when detection resumes.
+
+`assistant_wakeword_vad_rms` is a cheap energy prefilter. Quiet 80 ms chunks
+below it skip the embedding model and reuse the silence baseline instead. The
+mel frontend still runs on the real samples, so lookback and the first sounds
+of a trigger are kept. The classifier still runs on every chunk to preserve
+the falling-edge trigger. Set the key to `0` to run the full frontend on every
+chunk.
+
+### 10.1. Model files
+
+The ONNX files live in `/data/capsula/wakeword` by default. Use
+`assistant_wakeword_dir` if they live elsewhere, for example `/models/wakeword`.
+Place all three files there yourself; none is bundled, downloaded, or staged by
+this project:
+
+- `melspectrogram.onnx`
+- `embedding_model.onnx`
+- the classifier named by `assistant_wakeword_model`
+
+Only the classifier defines the wake word. `melspectrogram.onnx` converts
+16 kHz PCM into mel frames, and `embedding_model.onnx` converts those frames
+into the 96-value embeddings the classifier expects. These two files must match
+the fixed frontend layout used by the detector.
+
+For reference, the openWakeWord v0.4.0 frontend files have these SHA-256 values:
+
+| File                  | SHA-256                                                          |
+|-----------------------|------------------------------------------------------------------|
+| `melspectrogram.onnx` | `ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f` |
+| `embedding_model.onnx`| `ba754db3cd768a524c655ea90655ee5e6055a43b8dfd29366a11e93716ae9e51` |
+
+Push your files with `adb push`, for example:
+
+```sh
+adb shell 'mkdir -p /data/capsula/wakeword'
+adb push /path/to/melspectrogram.onnx /data/capsula/wakeword/
+adb push /path/to/embedding_model.onnx /data/capsula/wakeword/
+adb push /path/to/my_classifier.onnx /data/capsula/wakeword/
+```
+
+No classifier is selected by default. Enable the trigger and name your file:
+
+```text
+assistant_wakeword_enabled=1
+assistant_wakeword_model=my_classifier.onnx
+```
+
+Missing or invalid model files disable only the wake word trigger. `long_press`
+keeps working, and `capsulad --check` reports the wake word status without
+failing the check. Assistant keys are still required: without them no assistant
+turn can run, so the watcher is not started.
+
+### 10.2. Verification and licensing
+
+The Rust frontend and all three models were checked offline against the
+official openWakeWord `tests/data/alexa_test.wav` clip (16 kHz mono, padded with
+silence). The classifier reached a high score on the word and produced one
+falling-edge trigger with the default threshold. On-device acoustic tuning is
+still recommended.
+
+openWakeWord code is Apache-2.0. The pretrained models are published under
+CC BY-NC-SA 4.0; commercial licensing is offered separately by the author.
+Issue `dscripka/openWakeWord#338` about the ONNX frontend model licensing is
+still unanswered, so do not assume the ONNX files are Apache-2.0. This project
+stays LGPL-3.0-or-later and neither bundles nor downloads ONNX files. The
+operator supplies the files and is responsible for their license. "Alexa" is an
+Amazon trademark; this project is not affiliated with or endorsed by Amazon and
+grants no trademark rights.

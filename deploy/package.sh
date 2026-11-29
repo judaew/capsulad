@@ -116,8 +116,9 @@ package_release() {
         tar -tzf "$OUT" | grep -qx "$PREFIX/aarch64-unknown-linux-gnu/release/$b" \
             || fail "binary missing in archive: $b"
     done
-    for f in install.sh uninstall.sh files.manifest "etc/$EXAMPLE_CONFIG" \
-             etc/init.d/S97capsulad.sh etc/dnsmasq.conf etc/pulse/system.pa
+    for f in install.sh uninstall.sh files.manifest \
+             "etc/$EXAMPLE_CONFIG" etc/init.d/S97capsulad.sh etc/dnsmasq.conf \
+             etc/pulse/system.pa
     do
         tar -tzf "$OUT" | grep -qx "$PREFIX/$f" || fail "deploy file missing in archive: $f"
     done

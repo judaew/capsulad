@@ -51,7 +51,16 @@ pub fn rms(samples: &[i16]) -> f64 {
 /// quiet WAV decodes to an empty Deepgram transcript. This keeper keeps the
 /// ALSA/Pulse source unsuspended so a `long_press` never pays the warm-up
 /// penalty. Assistant turns open their own independent record stream.
-pub fn keep_mic_warm(cfg: Arc<Config>, source: String, stop: Arc<AtomicBool>) -> CapResult<()> {
+///
+/// The same continuous stream feeds the optional wake word watcher. Detection
+/// must see every 80 ms block: putting a VAD in front of it would break the
+/// score history. No extra Pulse stream is opened for the wake word.
+pub fn keep_mic_warm(
+    cfg: Arc<Config>,
+    source: String,
+    stop: Arc<AtomicBool>,
+    mut wake: Option<crate::assistant::wake::WakeWordWatcher>,
+) -> CapResult<()> {
     let mut rec = PulseRecord::open(
         &cfg,
         PcmSpec {
@@ -61,9 +70,17 @@ pub fn keep_mic_warm(cfg: Arc<Config>, source: String, stop: Arc<AtomicBool>) ->
         &source,
     )?;
     let mut buf = vec![0u8; CHUNK_FRAMES * 2];
-    tracing::info!(%source, "assistant mic keeper started");
+    let mut samples = Vec::with_capacity(CHUNK_FRAMES);
+    tracing::info!(%source, wake_word = wake.is_some(), "assistant mic keeper started");
     while !stop.load(Ordering::SeqCst) {
         rec.read(&mut buf)?;
+        if let Some(watcher) = wake.as_mut() {
+            samples.clear();
+            for chunk in buf.chunks_exact(2) {
+                samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+            }
+            watcher.feed(&samples);
+        }
     }
     Ok(())
 }

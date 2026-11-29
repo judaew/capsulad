@@ -97,6 +97,9 @@ The check covers:
 - touch and mic: availability of input devices with paths and names;
 - voice assistant: informational only - key presence, selected models, and
   request duration; secrets are not printed;
+- wake word: informational only - disabled by config, ready with the selected
+  classifier and model directory, or unavailable if the model files fail to
+  load;
 - {sys,mus}_volume: current volume.
 
 Unavailable LEDs, input devices, or any required asset (animation or sound)

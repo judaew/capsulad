@@ -37,6 +37,9 @@ libc = "0.2"
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 # AirPlay 1 (RAOP) receiver. AP1-only, no video. FairPlay enabled by default.
 shairplay = "0.13"
+# openWakeWord inference. Pure Rust: no cpal/ALSA and no ONNX Runtime/OpenSSL,
+# so the aarch64-unknown-linux-gnu.2.33 cross-build stays intact.
+tract-onnx = "0.23"
 
 [profile.release]
 opt-level = 3

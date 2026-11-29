@@ -121,6 +121,15 @@ config and binaries from the archive.
 with a release directory. An archive supplies both the binaries and the
 `deploy/` files, so it is self-contained.
 
+### Wake word models
+
+ONNX files are not included in either archive and are not downloaded or staged
+by the deploy scripts. Place all three files yourself in
+`/data/capsula/wakeword`: `melspectrogram.onnx`, `embedding_model.onnx`, and
+your classifier. Then set `assistant_wakeword_model` to the classifier file name
+in `capsulad.conf`. No classifier is selected by default. See
+[`assistant.md`](assistant.md) for config flags and license notes.
+
 The six stock files needed by tests live in `tests/fixtures/device-data/`;
 this directory is not stored in the repo and does not enter the source
 archive. The synthetic `generated.*` and `als*/` files are always stored in

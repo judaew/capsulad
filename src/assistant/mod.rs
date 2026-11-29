@@ -10,6 +10,7 @@ pub mod audio;
 pub mod client;
 pub mod config;
 pub mod history;
+pub mod wake;
 pub mod wav;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

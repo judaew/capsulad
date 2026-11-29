@@ -154,6 +154,9 @@ pub struct Orchestrator {
     /// Silent recorder that keeps the `speex` source warm after boot.
     assistant_mic_keeper_stop: Arc<AtomicBool>,
     assistant_mic_keeper: Option<std::thread::JoinHandle<()>>,
+    /// False while an assistant turn owns the mic; the wake word watcher drops
+    /// audio during a turn so TTS cannot trigger another one.
+    wakeword_active: Arc<AtomicBool>,
 }
 
 impl Orchestrator {
@@ -253,6 +256,37 @@ impl Orchestrator {
         // Event bus.
         let (events_tx, events_rx) = mpsc::channel(256);
 
+        // Wake word shares the mic keeper's continuous stream. It is disabled
+        // unless both the config flag and assistant keys are present: without
+        // keys a trigger could not run the full assistant flow.
+        let wakeword_active = Arc::new(AtomicBool::new(true));
+        let mut wakeword = None;
+        if cfg.assistant_wakeword_enabled {
+            if assistant_keys.is_none() {
+                tracing::warn!("wake word disabled: assistant keys unavailable");
+            } else {
+                let events = events_tx.clone();
+                let gate = wakeword_active.clone();
+                match crate::assistant::wake::WakeWordWatcher::new(
+                    &cfg,
+                    move || {
+                        if events.try_send(DaemonEvent::WakeWord).is_err() {
+                            tracing::warn!("wake word event queue full; trigger dropped");
+                        }
+                    },
+                    gate,
+                ) {
+                    Ok(watcher) => {
+                        tracing::info!(model = %cfg.assistant_wakeword_model, "wake word: Ready");
+                        wakeword = Some(watcher);
+                    }
+                    Err(e) => tracing::warn!(error = %e, "wake word: Disabled"),
+                }
+            }
+        } else {
+            tracing::info!("wake word: Disabled by config");
+        }
+
         // Touch subsystem threads (spec 5.3: one blocking input thread).
         let active_touch_generation = Arc::new(AtomicU64::new(0));
         let touch = start_touch(&cfg, events_tx.clone(), active_touch_generation.clone());
@@ -269,11 +303,16 @@ impl Orchestrator {
             let keeper_cfg = cfg.clone();
             let source = cfg.assistant_mic_source.clone();
             let keeper_stop = mic_keeper_stop.clone();
+            let keeper_wake = wakeword;
             match std::thread::Builder::new()
                 .name("assistant-mic-keeper".into())
                 .spawn(move || {
-                    if let Err(e) = assistant::audio::keep_mic_warm(keeper_cfg, source, keeper_stop)
-                    {
+                    if let Err(e) = assistant::audio::keep_mic_warm(
+                        keeper_cfg,
+                        source,
+                        keeper_stop,
+                        keeper_wake,
+                    ) {
                         tracing::warn!(error = %e, "assistant mic keeper stopped");
                     }
                 }) {
@@ -312,6 +351,7 @@ impl Orchestrator {
             assistant_task: None,
             assistant_mic_keeper_stop: mic_keeper_stop,
             assistant_mic_keeper: mic_keeper,
+            wakeword_active,
         })
     }
 
@@ -450,6 +490,10 @@ impl Orchestrator {
             DaemonEvent::RotateEnd => {
                 self.on_rotate_end().await;
             }
+            DaemonEvent::WakeWord => {
+                tracing::info!("wake word trigger");
+                self.trigger_assistant();
+            }
         }
     }
 
@@ -536,52 +580,66 @@ impl Orchestrator {
                     }
                 }
             }
-            Gesture::LongPress => {
-                // The acknowledgement belongs to the assistant, not to a
-                // gesture: Gesture is lower priority than BT/pairing effects
-                // and would be dropped while those own the LEDs.
-                self.play_anim(LedOwner::Assistant, "listening_start", false, None);
-                tracing::info!("assistant trigger LED acknowledgement started");
-                let Some(ctx) = self.assistant_ctx.clone() else {
-                    // No keys / disabled: keep the legacy UI-only behavior.
-                    self.play_sound("03_listening_start_touch.flac", false);
-                    return;
-                };
-
-                // A second long_press supersedes the previous answer.
-                if let Some(old) = self.assistant_cancel.take() {
-                    old.store(true, Ordering::SeqCst);
-                }
-                if let Some(handle) = self.assistant_task.take() {
-                    handle.abort();
-                }
-                // abort() skips assistant::run cleanup, so a previous dynamic
-                // listening run can keep the Assistant owner alive and mute
-                // the new acknowledgement. Clear it explicitly.
-                self.led_manager.clear_owner(LedOwner::Assistant);
-                // Stop any in-flight UI/answer sound, but keep the queued
-                // marker so the acknowledgement below is not swallowed.
-                if let Some(sounds) = &self.sounds {
-                    sounds.clear();
-                }
-                self.play_sound("03_listening_start_touch.flac", false);
-
-                let cancel = Arc::new(AtomicBool::new(false));
-                let task_cancel = cancel.clone();
-                let handle = tokio::spawn(async move {
-                    if let Err(e) = assistant::run(ctx, task_cancel).await {
-                        tracing::debug!(error = %e, "assistant turn ended with an error");
-                    }
-                });
-                self.assistant_task = Some(handle.abort_handle());
-                self.assistant_cancel = Some(cancel);
-            }
+            Gesture::LongPress => self.trigger_assistant(),
             Gesture::Rotate {
                 phase, total_deg, ..
             } => {
                 self.on_rotate(phase, total_deg).await;
             }
         }
+    }
+
+    /// Shared assistant trigger for `long_press` and the wake word. The whole
+    /// acknowledgement, ducking, STT/LLM/TTS and cleanup flow is identical for
+    /// both sources.
+    fn trigger_assistant(&mut self) {
+        self.reap_assistant();
+        // The acknowledgement belongs to the assistant, not to a gesture:
+        // Gesture is lower priority than BT/pairing effects and would be
+        // dropped while those own the LEDs.
+        self.play_anim(LedOwner::Assistant, "listening_start", false, None);
+        tracing::info!("assistant trigger LED acknowledgement started");
+        let Some(ctx) = self.assistant_ctx.clone() else {
+            // No keys / disabled: keep the legacy UI-only behavior.
+            self.play_sound("03_listening_start_touch.flac", false);
+            return;
+        };
+
+        // A new trigger supersedes the previous answer. Release the wake gate
+        // first: abort() skips the old task's cleanup, so its wrapper cannot
+        // reopen it.
+        self.wakeword_active.store(true, Ordering::SeqCst);
+        if let Some(old) = self.assistant_cancel.take() {
+            old.store(true, Ordering::SeqCst);
+        }
+        if let Some(handle) = self.assistant_task.take() {
+            handle.abort();
+        }
+        // abort() skips assistant::run cleanup, so a previous dynamic
+        // listening run can keep the Assistant owner alive and mute the new
+        // acknowledgement. Clear it explicitly.
+        self.led_manager.clear_owner(LedOwner::Assistant);
+        // Stop any in-flight UI/answer sound, but keep the queued marker so
+        // the acknowledgement below is not swallowed.
+        if let Some(sounds) = &self.sounds {
+            sounds.clear();
+        }
+        self.play_sound("03_listening_start_touch.flac", false);
+
+        self.wakeword_active.store(false, Ordering::SeqCst);
+        let wake_gate = self.wakeword_active.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let task_cancel = cancel.clone();
+        let handle = tokio::spawn(async move {
+            if let Err(e) = assistant::run(ctx, task_cancel).await {
+                tracing::debug!(error = %e, "assistant turn ended with an error");
+            }
+            // The wake watcher skipped inference during the turn; it resets
+            // its score history when this gate opens again.
+            wake_gate.store(true, Ordering::SeqCst);
+        });
+        self.assistant_task = Some(handle.abort_handle());
+        self.assistant_cancel = Some(cancel);
     }
 
     async fn on_rotate(&mut self, phase: RotatePhase, total_deg: f64) {
@@ -950,6 +1008,7 @@ impl Orchestrator {
             handle.abort();
         }
         self.assistant_mic_keeper_stop.store(true, Ordering::SeqCst);
+        self.wakeword_active.store(true, Ordering::SeqCst);
         if let Some(handle) = self.assistant_mic_keeper.take() {
             // `pa_simple_read` blocks while audio flows; detaching is enough
             // because the process is exiting right after this sequence.
@@ -1177,6 +1236,21 @@ pub async fn check(cfg: &Config) -> CapResult<()> {
         }
     } else {
         println!("voice assistant: disabled by config");
+    }
+
+    // Wake word is informational like assistant keys: missing model files
+    // degrade only this trigger, not the rest of the speaker.
+    if cfg.assistant_wakeword_enabled {
+        match crate::assistant::wake::probe(cfg) {
+            Ok(()) => println!(
+                "wake word: ready ({} in {})",
+                cfg.assistant_wakeword_model,
+                cfg.assistant_wakeword_dir().display()
+            ),
+            Err(e) => println!("wake word: unavailable ({e})"),
+        }
+    } else {
+        println!("wake word: disabled by config");
     }
     println!("mus_volume: {} (in-memory default)", cfg.mus_volume_default);
     println!("sys_volume: {}", crate::config::load_sys_volume(cfg));

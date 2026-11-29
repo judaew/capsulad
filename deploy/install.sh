@@ -144,6 +144,7 @@ chmod 644 /data/capsula/config/capsulad-example.conf
 # 6b. Bluetooth adapter alias: use "Capsula" instead of stock vendor naming.
 for bt_settings in /var/lib/bluetooth/*/settings /data/overlay/upper/var/lib/bluetooth/*/settings; do
     [ -f "$bt_settings" ] || continue
+    grep -q '^Alias=Capsula$' "$bt_settings" 2>/dev/null && continue
     grep -q '^Alias=' "$bt_settings" 2>/dev/null || continue
     tmp="$bt_settings.tmp.$$"
     : > "$tmp"
@@ -153,7 +154,11 @@ for bt_settings in /var/lib/bluetooth/*/settings /data/overlay/upper/var/lib/blu
             *) printf '%s\n' "$line" ;;
         esac
     done < "$bt_settings" > "$tmp"
-    mv "$tmp" "$bt_settings"
+    if ! mv "$tmp" "$bt_settings"; then
+        # Overlayfs can return ESTALE when Bluez has the settings file open.
+        cat "$tmp" > "$bt_settings" || fail "cannot update Bluetooth alias: $bt_settings"
+    fi
+    rm -f "$tmp" 2>/dev/null || true
 done
 
 # 7. Apply the PulseAudio config now (a reboot would also work).

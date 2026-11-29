@@ -94,9 +94,10 @@ Gesture recognition and the corresponding actions are described in
 
 ### 3.3 Assistant
 
-The assistant is activated by a `long_press` on the touch panel. Once
-activated, it temporarily pauses or ducks playback, captures audio from the
-microphone, processes the request, and plays back a voice response.
+The assistant is activated by a `long_press` on the touch panel or by the
+optional openWakeWord trigger. Once activated, it temporarily pauses or ducks
+playback, captures audio from the microphone, processes the request, and plays
+back a voice response. Both triggers use the same orchestrator path.
 
 Speech recognition, request processing, and speech synthesis use external
 services. While the assistant is running, normal playback is ducked but the
