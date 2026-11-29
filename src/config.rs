@@ -126,21 +126,19 @@ pub struct Config {
     /// Short gap after TTS before the follow-up recorder starts (speaker tail).
     pub assistant_followup_gap_ms: u64,
 
-    /// openWakeWord trigger. Disabled by default: the ONNX model files are
-    /// supplied by the operator and are never shipped in the repository.
+    /// Local wake word trigger. Model files are supplied by the operator.
     pub assistant_wakeword_enabled: bool,
     /// Empty = derive from `data_dir/wakeword`.
     pub assistant_wakeword_dir: PathBuf,
-    /// Classifier file inside the wake word directory. The user places this
-    /// ONNX file manually; no classifier is bundled or downloaded.
+    /// Model file inside the wake word directory.
     pub assistant_wakeword_model: String,
-    /// Average score needed for a falling-edge trigger.
+    /// Marusia recurrent state file.
+    pub assistant_wakeword_state: String,
+    /// Score needed for a wake word trigger.
     pub assistant_wakeword_threshold: f32,
-    /// Positive frames required inside the score window (1..12).
+    /// Positive chunks needed to trigger (1..12).
     pub assistant_wakeword_min_hits: u32,
-    /// Raw PCM RMS below which the expensive embedding model is skipped and a
-    /// precomputed silence embedding is reused. The mel frontend still runs,
-    /// so lookback and the first sounds of a trigger are kept. 0 disables the filter.
+    /// Raw PCM RMS energy gate; 0 disables the filter.
     pub assistant_wakeword_vad_rms: f32,
     /// Minimum gap between two wake word triggers.
     pub assistant_wakeword_cooldown_ms: u64,
@@ -205,15 +203,16 @@ impl Default for Config {
             assistant_history_idle_min: 15,
             assistant_vad_threshold: 0.02,
             assistant_silence_ms: 2500,
-            assistant_min_listen_ms: 6000,
+            assistant_min_listen_ms: 1500,
             assistant_speech_timeout_ms: 6000,
             assistant_followup: true,
             assistant_followup_gap_ms: 200,
-            assistant_wakeword_enabled: false,
+            assistant_wakeword_enabled: true,
             assistant_wakeword_dir: PathBuf::new(),
-            assistant_wakeword_model: String::new(),
-            assistant_wakeword_threshold: 0.5,
-            assistant_wakeword_min_hits: 3,
+            assistant_wakeword_model: "kws.onnx".into(),
+            assistant_wakeword_state: "kws_state.npz".into(),
+            assistant_wakeword_threshold: 0.93,
+            assistant_wakeword_min_hits: 1,
             assistant_wakeword_vad_rms: 800.0,
             assistant_wakeword_cooldown_ms: 2000,
         }
@@ -242,44 +241,26 @@ impl fmt::Display for Config {
         put!("tap_noise_ms", self.tap_noise_ms);
         put!("mus_volume_default", self.mus_volume_default);
         put!("sys_volume_default", self.sys_volume_default);
-        put!(
-            "volume_deg_per_percent",
-            self.volume_deg_per_percent
-        );
+        put!("volume_deg_per_percent", self.volume_deg_per_percent);
         put!("volume_update_ms", self.volume_update_ms);
         put!("volume_led_off_ms", self.volume_led_off_ms);
         put!("pairing_timeout", self.pairing_timeout_s);
         put!("bt_auto_power", u8::from(self.bt_auto_power));
         put!("asset_dir", self.asset_dir.display());
         put!("data_dir", self.data_dir.display());
-        put!(
-            "a2dp_aac_max_bitrate_kbps",
-            self.a2dp_aac_max_bitrate_kbps
-        );
+        put!("a2dp_aac_max_bitrate_kbps", self.a2dp_aac_max_bitrate_kbps);
         put!("a2dp_pa_tlength_ms", self.a2dp_pa_tlength_ms);
         put!("a2dp_pa_prebuf_ms", self.a2dp_pa_prebuf_ms);
         put!("a2dp_pa_minreq_ms", self.a2dp_pa_minreq_ms);
         put!("airplay_enabled", u8::from(self.airplay_enabled));
         put!("airplay_name", &self.airplay_name);
         put!("airplay_port", self.airplay_port);
-        put!(
-            "airplay_pa_tlength_ms",
-            self.airplay_pa_tlength_ms
-        );
-        put!(
-            "airplay_pa_prebuf_ms",
-            self.airplay_pa_prebuf_ms
-        );
-        put!(
-            "airplay_pa_minreq_ms",
-            self.airplay_pa_minreq_ms
-        );
+        put!("airplay_pa_tlength_ms", self.airplay_pa_tlength_ms);
+        put!("airplay_pa_prebuf_ms", self.airplay_pa_prebuf_ms);
+        put!("airplay_pa_minreq_ms", self.airplay_pa_minreq_ms);
         put!("lib_pulse_simple", &self.lib_pulse_simple);
         put!("lib_pulse", &self.lib_pulse);
-        put!(
-            "assistant_enabled",
-            u8::from(self.assistant_enabled)
-        );
+        put!("assistant_enabled", u8::from(self.assistant_enabled));
         put!("assistant_env", self.assistant_env_path.display());
         put!(
             "assistant_prompt_file",
@@ -287,58 +268,31 @@ impl fmt::Display for Config {
         );
         put!("assistant_stt_url", &self.assistant_stt_url);
         put!("assistant_stt_model", &self.assistant_stt_model);
-        put!(
-            "assistant_stt_language",
-            &self.assistant_stt_language
-        );
+        put!("assistant_stt_language", &self.assistant_stt_language);
         put!("assistant_llm_url", &self.assistant_llm_url);
         put!("assistant_llm_model", &self.assistant_llm_model);
         put!("assistant_tts_url", &self.assistant_tts_url);
         put!("assistant_tts_model", &self.assistant_tts_model);
         put!("assistant_mic_source", &self.assistant_mic_source);
         put!("assistant_sink", &self.assistant_sink);
-        put!(
-            "assistant_max_record_s",
-            self.assistant_max_record_s
-        );
-        put!(
-            "assistant_stt_timeout_s",
-            self.assistant_stt_timeout_s
-        );
-        put!(
-            "assistant_llm_timeout_s",
-            self.assistant_llm_timeout_s
-        );
-        put!(
-            "assistant_tts_timeout_s",
-            self.assistant_tts_timeout_s
-        );
-        put!(
-            "assistant_history_pairs",
-            self.assistant_history_pairs
-        );
+        put!("assistant_max_record_s", self.assistant_max_record_s);
+        put!("assistant_stt_timeout_s", self.assistant_stt_timeout_s);
+        put!("assistant_llm_timeout_s", self.assistant_llm_timeout_s);
+        put!("assistant_tts_timeout_s", self.assistant_tts_timeout_s);
+        put!("assistant_history_pairs", self.assistant_history_pairs);
         put!(
             "assistant_history_idle_min",
             self.assistant_history_idle_min
         );
-        put!(
-            "assistant_vad_threshold",
-            self.assistant_vad_threshold
-        );
+        put!("assistant_vad_threshold", self.assistant_vad_threshold);
         put!("assistant_silence_ms", self.assistant_silence_ms);
-        put!(
-            "assistant_min_listen_ms",
-            self.assistant_min_listen_ms
-        );
+        put!("assistant_min_listen_ms", self.assistant_min_listen_ms);
         put!(
             "assistant_speech_timeout_ms",
             self.assistant_speech_timeout_ms
         );
         put!("assistant_followup", self.assistant_followup);
-        put!(
-            "assistant_followup_gap_ms",
-            self.assistant_followup_gap_ms
-        );
+        put!("assistant_followup_gap_ms", self.assistant_followup_gap_ms);
         put!(
             "assistant_wakeword_enabled",
             u8::from(self.assistant_wakeword_enabled)
@@ -348,6 +302,7 @@ impl fmt::Display for Config {
             self.assistant_wakeword_dir.display()
         );
         put!("assistant_wakeword_model", &self.assistant_wakeword_model);
+        put!("assistant_wakeword_state", &self.assistant_wakeword_state);
         put!(
             "assistant_wakeword_threshold",
             self.assistant_wakeword_threshold
@@ -474,21 +429,18 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         "assistant_vad_threshold" => cfg.assistant_vad_threshold = parse_f64(key, v)?,
         "assistant_silence_ms" => cfg.assistant_silence_ms = parse_u64(key, v)?,
         "assistant_min_listen_ms" => cfg.assistant_min_listen_ms = parse_u64(key, v)?,
-        "assistant_speech_timeout_ms" => {
-            cfg.assistant_speech_timeout_ms = parse_u64(key, v)?
-        }
+        "assistant_speech_timeout_ms" => cfg.assistant_speech_timeout_ms = parse_u64(key, v)?,
         "assistant_followup" => cfg.assistant_followup = parse_bool01(key, v)?,
         "assistant_followup_gap_ms" => cfg.assistant_followup_gap_ms = parse_u64(key, v)?,
         "assistant_wakeword_enabled" => cfg.assistant_wakeword_enabled = parse_bool01(key, v)?,
         "assistant_wakeword_dir" => cfg.assistant_wakeword_dir = PathBuf::from(v),
         "assistant_wakeword_model" => cfg.assistant_wakeword_model = v.to_string(),
+        "assistant_wakeword_state" => cfg.assistant_wakeword_state = v.to_string(),
         "assistant_wakeword_threshold" => {
             cfg.assistant_wakeword_threshold = parse_f64(key, v)? as f32
         }
         "assistant_wakeword_min_hits" => cfg.assistant_wakeword_min_hits = parse_u32(key, v)?,
-        "assistant_wakeword_vad_rms" => {
-            cfg.assistant_wakeword_vad_rms = parse_f64(key, v)? as f32
-        }
+        "assistant_wakeword_vad_rms" => cfg.assistant_wakeword_vad_rms = parse_f64(key, v)? as f32,
         "assistant_wakeword_cooldown_ms" => cfg.assistant_wakeword_cooldown_ms = parse_u64(key, v)?,
         _ => {
             return Err(format!("unknown key '{key}' from {source}"));
@@ -630,6 +582,11 @@ impl Config {
         if self.assistant_min_listen_ms > 60_000 {
             return Err(CapError::Config(
                 "ASSISTANT_MIN_LISTEN_MS out of 0..60000".into(),
+            ));
+        }
+        if !(200..=10_000).contains(&self.assistant_silence_ms) {
+            return Err(CapError::Config(
+                "ASSISTANT_SILENCE_MS out of 200..10000".into(),
             ));
         }
         if self.assistant_followup_gap_ms > 2000 {
@@ -774,7 +731,7 @@ mod tests {
         assert_eq!(cfg.assistant_stt_model, "nova-3");
         assert_eq!(cfg.assistant_tts_model, "flux-hannah-en");
         assert_eq!(cfg.assistant_silence_ms, 2500);
-        assert_eq!(cfg.assistant_min_listen_ms, 6000);
+        assert_eq!(cfg.assistant_min_listen_ms, 1500);
         assert!(cfg.assistant_followup);
         assert_eq!(
             cfg.assistant_prompt_file(),
@@ -785,10 +742,11 @@ mod tests {
             "https://api.deepseek.com/chat/completions"
         );
         assert_eq!(cfg.assistant_llm_model, "deepseek-flash");
-        assert!(!cfg.assistant_wakeword_enabled);
-        assert!(cfg.assistant_wakeword_model.is_empty());
-        assert_eq!(cfg.assistant_wakeword_threshold, 0.5);
-        assert_eq!(cfg.assistant_wakeword_min_hits, 3);
+        assert!(cfg.assistant_wakeword_enabled);
+        assert_eq!(cfg.assistant_wakeword_model, "kws.onnx");
+        assert_eq!(cfg.assistant_wakeword_state, "kws_state.npz");
+        assert_eq!(cfg.assistant_wakeword_threshold, 0.93);
+        assert_eq!(cfg.assistant_wakeword_min_hits, 1);
         assert_eq!(cfg.assistant_wakeword_vad_rms, 800.0);
         assert_eq!(cfg.assistant_wakeword_cooldown_ms, 2000);
         assert_eq!(
@@ -801,7 +759,13 @@ mod tests {
     fn wakeword_keys_are_parsed_and_bounded() {
         let mut cfg = Config::default();
         apply_key(&mut cfg, "assistant_wakeword_enabled", "1", "test").unwrap();
-        apply_key(&mut cfg, "assistant_wakeword_dir", "/models/oww", "test").unwrap();
+        apply_key(
+            &mut cfg,
+            "assistant_wakeword_dir",
+            "/models/wakeword",
+            "test",
+        )
+        .unwrap();
         apply_key(
             &mut cfg,
             "assistant_wakeword_model",
@@ -809,15 +773,26 @@ mod tests {
             "test",
         )
         .unwrap();
-        apply_key(&mut cfg, "assistant_wakeword_threshold", "0.5", "test").unwrap();
+        apply_key(
+            &mut cfg,
+            "assistant_wakeword_state",
+            "kws_state.npz",
+            "test",
+        )
+        .unwrap();
+        apply_key(&mut cfg, "assistant_wakeword_threshold", "0.93", "test").unwrap();
         apply_key(&mut cfg, "assistant_wakeword_min_hits", "4", "test").unwrap();
         apply_key(&mut cfg, "assistant_wakeword_vad_rms", "700", "test").unwrap();
         apply_key(&mut cfg, "assistant_wakeword_cooldown_ms", "1500", "test").unwrap();
         cfg.validate().unwrap();
         assert!(cfg.assistant_wakeword_enabled);
-        assert_eq!(cfg.assistant_wakeword_dir(), PathBuf::from("/models/oww"));
+        assert_eq!(
+            cfg.assistant_wakeword_dir(),
+            PathBuf::from("/models/wakeword")
+        );
         assert_eq!(cfg.assistant_wakeword_model, "my_classifier.onnx");
-        assert_eq!(cfg.assistant_wakeword_threshold, 0.5);
+        assert_eq!(cfg.assistant_wakeword_state, "kws_state.npz");
+        assert_eq!(cfg.assistant_wakeword_threshold, 0.93);
         assert_eq!(cfg.assistant_wakeword_min_hits, 4);
         assert_eq!(cfg.assistant_wakeword_vad_rms, 700.0);
         assert_eq!(cfg.assistant_wakeword_cooldown_ms, 1500);
@@ -828,6 +803,8 @@ mod tests {
         apply_key(&mut cfg, "assistant_wakeword_min_hits", "4", "test").unwrap();
         apply_key(&mut cfg, "assistant_wakeword_vad_rms", "20001", "test").unwrap();
         assert!(cfg.validate().is_err());
+        apply_key(&mut cfg, "assistant_wakeword_vad_rms", "700", "test").unwrap();
+        cfg.validate().unwrap();
     }
 
     #[test]
@@ -901,6 +878,10 @@ mod tests {
     fn invalid_values_rejected() {
         let mut cfg = Config::default();
         assert!(apply_key(&mut cfg, "sys_volume_default", "150", "test").is_ok());
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = Config::default();
+        assert!(apply_key(&mut cfg, "assistant_silence_ms", "100", "test").is_ok());
         assert!(cfg.validate().is_err());
     }
 

@@ -232,7 +232,7 @@ impl Orchestrator {
         tracing::info!(loaded = assets.anims.len(), "behavior animations loaded");
 
         // Assistant secrets are optional at runtime: a missing file only
-        // disables the voice flow, leaving the legacy long_press UI effect.
+        // disables the voice flow, leaving long_press as UI-only feedback.
         let assistant_keys = if cfg.assistant_enabled {
             match assistant::load_keys(&cfg) {
                 Ok(keys) => {
@@ -375,7 +375,8 @@ impl Orchestrator {
         // AirPlay 1 (RAOP) receiver.
         if self.cfg.airplay_enabled {
             let (ap_tx, mut ap_rx) = mpsc::channel::<AirplayEvent>(64);
-            match AirplayService::start(self.cfg.clone(), ap_tx, self.assistant_duck.clone()).await {
+            match AirplayService::start(self.cfg.clone(), ap_tx, self.assistant_duck.clone()).await
+            {
                 Ok(service) => {
                     self.airplay = Some(service);
                     let events = self.events_tx.clone();
@@ -600,7 +601,7 @@ impl Orchestrator {
         self.play_anim(LedOwner::Assistant, "listening_start", false, None);
         tracing::info!("assistant trigger LED acknowledgement started");
         let Some(ctx) = self.assistant_ctx.clone() else {
-            // No keys / disabled: keep the legacy UI-only behavior.
+            // No keys / disabled: keep UI-only feedback.
             self.play_sound("03_listening_start_touch.flac", false);
             return;
         };

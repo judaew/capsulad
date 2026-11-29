@@ -17,8 +17,12 @@ use crate::error::{CapError, CapResult};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AirplayEvent {
-    ClientConnected { addr: String },
-    ClientDisconnected { addr: String },
+    ClientConnected {
+        addr: String,
+    },
+    ClientDisconnected {
+        addr: String,
+    },
     /// AirPlay volume in dB. 0.0 is max, -144 means mute.
     VolumeDb(f32),
     Error(String),
@@ -52,7 +56,12 @@ impl AudioHandler for Handler {
             prebuf_ms: self.shared.cfg.airplay_pa_prebuf_ms,
             minreq_ms: self.shared.cfg.airplay_pa_minreq_ms,
         };
-        match PulseSimple::open_with_buffering(&self.shared.cfg, spec, "capsula-airplay", Some(buffering)) {
+        match PulseSimple::open_with_buffering(
+            &self.shared.cfg,
+            spec,
+            "capsula-airplay",
+            Some(buffering),
+        ) {
             Ok(stream) => Box::new(Session {
                 shared: self.shared.clone(),
                 stream: Some(stream),
@@ -117,13 +126,20 @@ impl AudioSession for Session {
         let volume_db = self.shared.volume_db.lock().map(|v| *v).unwrap_or(0.0);
         // AirPlay client volume is mapped to mus_volume in the orchestrator;
         // only apply mute/duck here to avoid double attenuation.
-        let gain = if duck || volume_db <= -144.0 { 0.0 } else { 1.0 };
+        let gain = if duck || volume_db <= -144.0 {
+            0.0
+        } else {
+            1.0
+        };
         let mut data = Vec::with_capacity(samples.len());
         for &s in samples {
             let v = (s * gain).clamp(-1.0, 1.0);
             data.push((v * i16::MAX as f32) as i16);
         }
-        let chunk = PcmChunk { spec: self.spec, data };
+        let chunk = PcmChunk {
+            spec: self.spec,
+            data,
+        };
         if let Err(e) = stream.write_chunk(&chunk) {
             tracing::warn!(error = %e, "AirPlay PA write failed");
             self.stream = None;

@@ -18,8 +18,7 @@ pub enum DaemonEvent {
     RotateEnd,
     /// Input thread lost its device (reconnect handled by touch module).
     InputLost(String),
-    /// openWakeWord classifier fired; uses the same assistant flow as a
-    /// `long_press`.
+    /// Wake word detected; uses the same assistant flow as long_press.
     WakeWord,
 }
 

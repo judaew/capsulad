@@ -17,6 +17,10 @@ use crate::error::CapResult;
 const CAPTURE_RATE: u32 = 16_000;
 const CHUNK_FRAMES: usize = 320; // 20 ms at 16 kHz
 const PLAY_CHUNK_FRAMES: usize = 2048;
+// A knock or a cup clink lasts 20-180 ms. Speech runs are normally longer,
+// so short bursts must not open the utterance or reset its trailing pause.
+const START_CONFIRM_FRAMES: usize = 4; // 80 ms
+const SILENCE_CONFIRM_FRAMES: usize = 3; // 60 ms
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureOutcome {
@@ -103,6 +107,8 @@ struct VadTracker {
     noise_floor: f64,
     speech_level: f64,
     silence_frames: usize,
+    open_run: usize,
+    active_run: usize,
     speaking: bool,
 }
 
@@ -114,6 +120,8 @@ impl VadTracker {
             noise_floor: 0.0,
             speech_level: 0.0,
             silence_frames: 0,
+            open_run: 0,
+            active_run: 0,
             speaking: false,
         }
     }
@@ -124,9 +132,15 @@ impl VadTracker {
             self.noise_floor = self.noise_floor * 0.98 + rms * 0.02;
             let open = self.gate.max(self.noise_floor * 2.0).max(0.008);
             if rms > open {
+                self.open_run += 1;
+            } else {
+                self.open_run = 0;
+            }
+            if self.open_run >= START_CONFIRM_FRAMES {
                 self.speaking = true;
                 self.speech_level = rms;
                 self.silence_frames = 0;
+                self.open_run = 0;
                 return VadResult::Speech;
             }
             return VadResult::Waiting;
@@ -149,10 +163,15 @@ impl VadTracker {
         let close = (self.gate * 0.5)
             .max(self.noise_floor * 1.2 + margin)
             .min(self.speech_level * 0.8);
-        if rms < close {
-            self.silence_frames += CHUNK_FRAMES;
+        if rms >= close {
+            self.active_run += 1;
         } else {
+            self.active_run = 0;
+        }
+        if self.active_run >= SILENCE_CONFIRM_FRAMES {
             self.silence_frames = 0;
+        } else {
+            self.silence_frames += CHUNK_FRAMES;
         }
         if self.silence_frames >= self.silence_limit {
             VadResult::End
@@ -163,8 +182,8 @@ impl VadTracker {
 }
 
 /// Record from the AEC/beamformed source until the caller cancels, VAD detects
-/// a trailing pause after the minimum listening window, or
-/// `assistant_max_record_s` is reached.
+/// a trailing pause after the minimum listening window since speech started,
+/// or `assistant_max_record_s` is reached.
 pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResult<CaptureOutcome> {
     let spec = crate::audio::PcmSpec {
         rate: CAPTURE_RATE,
@@ -176,9 +195,11 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
     let mut vad = VadTracker::new(cfg.assistant_vad_threshold, cfg.assistant_silence_ms);
     let start = Instant::now();
     let limit = Duration::from_secs(cfg.assistant_max_record_s);
-    // The mic must stay open for at least the configured window after a
-    // trigger / follow-up re-arm, even if the VAD would close earlier.
+    // Once speech starts, keep the mic open for at least this window even if
+    // the VAD would close earlier. Waiting for first speech is separately
+    // bounded by speech_timeout.
     let min_listen = Duration::from_millis(cfg.assistant_min_listen_ms);
+    let mut speech_started: Option<Instant> = None;
     let speech_wait = Duration::from_millis(
         cfg.assistant_speech_timeout_ms
             .max(cfg.assistant_min_listen_ms),
@@ -217,6 +238,7 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
         let was_speaking = vad.speaking;
         let decision = vad.feed(level_rms);
         if !was_speaking && vad.speaking {
+            speech_started = Some(Instant::now());
             tracing::debug!(rms = level_rms, "assistant VAD opened");
         }
         match decision {
@@ -229,7 +251,11 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
             }
             VadResult::Speech => pre_roll.extend(frame),
             VadResult::End => {
-                if start.elapsed() >= min_listen {
+                let min_reached = match speech_started {
+                    Some(at) => at.elapsed() >= min_listen,
+                    None => min_listen.is_zero(),
+                };
+                if min_reached {
                     tracing::debug!(rms = level_rms, "assistant VAD closed on trailing pause");
                     break;
                 }
@@ -321,11 +347,15 @@ mod tests {
         last
     }
 
+    fn open(vad: &mut VadTracker, rms: f64) -> VadResult {
+        feed_n(vad, rms, START_CONFIRM_FRAMES)
+    }
+
     #[test]
     fn vad_ends_after_trailing_pause_relative_to_speech() {
         let mut vad = VadTracker::new(0.02, 900);
         assert_eq!(feed_n(&mut vad, 0.02, 10), VadResult::Waiting);
-        assert_eq!(vad.feed(0.12), VadResult::Speech);
+        assert_eq!(open(&mut vad, 0.12), VadResult::Speech);
         assert_eq!(feed_n(&mut vad, 0.12, 30), VadResult::Speech);
         // 900 ms of noise at 0.02 must close even though it is above the old
         // fixed 0.8 * gate (0.016) floor.
@@ -344,7 +374,7 @@ mod tests {
     fn vad_accepts_quiet_speech_above_the_noise_floor() {
         let mut vad = VadTracker::new(0.02, 900);
         assert_eq!(feed_n(&mut vad, 0.01, 10), VadResult::Waiting);
-        assert_eq!(vad.feed(0.03), VadResult::Speech);
+        assert_eq!(open(&mut vad, 0.03), VadResult::Speech);
         assert_eq!(feed_n(&mut vad, 0.03, 20), VadResult::Speech);
         assert_eq!(feed_n(&mut vad, 0.01, 45), VadResult::End);
     }
@@ -352,10 +382,31 @@ mod tests {
     #[test]
     fn vad_does_not_end_on_a_short_pause_inside_a_phrase() {
         let mut vad = VadTracker::new(0.02, 900);
-        assert_eq!(vad.feed(0.10), VadResult::Speech);
+        assert_eq!(open(&mut vad, 0.10), VadResult::Speech);
         assert_eq!(feed_n(&mut vad, 0.10, 10), VadResult::Speech);
         assert_eq!(feed_n(&mut vad, 0.02, 10), VadResult::Speech);
         assert_eq!(feed_n(&mut vad, 0.10, 10), VadResult::Speech);
         assert_eq!(feed_n(&mut vad, 0.02, 45), VadResult::End);
+    }
+
+    #[test]
+    fn vad_ignores_short_impulse_before_speech() {
+        let mut vad = VadTracker::new(0.02, 900);
+        assert_eq!(feed_n(&mut vad, 0.4, 2), VadResult::Waiting);
+        assert_eq!(feed_n(&mut vad, 0.0, 10), VadResult::Waiting);
+        assert!(!vad.speaking);
+    }
+
+    #[test]
+    fn vad_short_impulse_does_not_reset_trailing_pause() {
+        let mut vad = VadTracker::new(0.02, 900);
+        assert_eq!(open(&mut vad, 0.12), VadResult::Speech);
+        assert_eq!(feed_n(&mut vad, 0.12, 10), VadResult::Speech);
+        assert_eq!(feed_n(&mut vad, 0.02, 10), VadResult::Speech);
+        // Two loud frames are shorter than SILENCE_CONFIRM_FRAMES, so the
+        // trailing-pause counter keeps growing through the knock.
+        assert_eq!(feed_n(&mut vad, 0.4, 2), VadResult::Speech);
+        assert_eq!(feed_n(&mut vad, 0.02, 32), VadResult::Speech);
+        assert_eq!(vad.feed(0.02), VadResult::End);
     }
 }

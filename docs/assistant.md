@@ -4,12 +4,11 @@ revision: capsulad 1.0.1
 
 # Voice assistant
 
-The assistant can be activated by the `long_press` gesture (holding for >= 700 ms
-within 60 px) or by an optional openWakeWord trigger. Both run the same assistant
-flow. Wake word detection is disabled by default: the ONNX models are supplied
-by the operator and are never stored in this repository. The stock TFLite model
-(trained for the word "Марусю") was not usable here. Request processing happens
-in the cloud. Wake word inference, VAD, and audio playback run locally.
+The assistant can be activated by the `long_press` gesture or by a local wake
+word trigger. Wake word detection runs the local `marusia` model. Model files
+are supplied by the operator and are never stored in this repository. Request
+processing happens in the cloud. Wake word inference, VAD, and audio playback
+run locally.
 
 ## 1. Pipeline
 
@@ -201,17 +200,18 @@ installed as `/data/capsula/config/capsulad-example.conf`.
 | `assistant_history_pairs`     | `8`                                 | user/assistant pairs in memory (1..64)             |
 | `assistant_history_idle_min`  | `15`                                | Clear dialogue after inactivity                    |
 | `assistant_vad_threshold`     | `0.02`                              | Minimum RMS to start an utterance (0.001..0.5)     |
-| `assistant_silence_ms`        | `2500`                              | Silence before ending an utterance                 |
-| `assistant_min_listen_ms`     | `6000`                              | Minimum microphone time (<=60000)                  |
+| `assistant_silence_ms`        | `2500`                              | Silence before ending an utterance (200..10000)    |
+| `assistant_min_listen_ms`     | `1500`                              | Minimum microphone time after speech (<=60000)     |
 | `assistant_speech_timeout_ms` | `6000`                              | Wait for first speech; `0` disables this wait      |
 | `assistant_followup`          | `1`                                 | Listen again after the answer                      |
 | `assistant_followup_gap_ms`   | `200`                               | Pause after TTS before follow-up (<=2000)          |
-| `assistant_wakeword_enabled`  | `0`                                 | Enable openWakeWord trigger                        |
-| `assistant_wakeword_dir`      | `<data_dir>/wakeword`                | Directory with the three ONNX files                |
-| `assistant_wakeword_model`    | `(empty)`                            | Classifier file supplied by the user               |
-| `assistant_wakeword_threshold`| `0.5`                               | Trigger threshold (0.05..0.95)                     |
-| `assistant_wakeword_min_hits` | `3`                                  | Positive frames needed in the score window (1..12)  |
-| `assistant_wakeword_vad_rms` | `800`                                | Skip embedding below this raw PCM RMS (0..20000; 0 disables) |
+| `assistant_wakeword_enabled`  | `1`                                 | Enable local wake word trigger                     |
+| `assistant_wakeword_dir`      | `<data_dir>/wakeword`               | Directory with model files                         |
+| `assistant_wakeword_model`    | `kws.onnx`                          | Model file in wake word directory                  |
+| `assistant_wakeword_state`    | `kws_state.npz`                     | Marusia recurrent state file                       |
+| `assistant_wakeword_threshold`| `0.93`                              | Trigger threshold (0.05..0.95)                     |
+| `assistant_wakeword_min_hits` | `1`                                 | Positive chunks needed to trigger (1..12)          |
+| `assistant_wakeword_vad_rms` | `800`                                | RMS energy gate (0..20000; 0 disables)             |
 | `assistant_wakeword_cooldown_ms` | `2000`                           | Minimum gap between triggers (<=60000)             |
 
 `--dump-config` shows all these keys with their effective values (except
@@ -226,9 +226,9 @@ already resolved. The dump can be used as the basis for `capsulad.conf`.
   This is project-local logic, not `ureq` behaviour.
 - Start of speech. If `assistant_speech_timeout_ms` is greater than
   zero, the daemon waits for first speech for `max(speech_timeout_ms,
-  min_listen_ms)`. By default the minimum is 6 s even if a shorter timeout is
-  configured. A value of 0 disables this timer; only the 120 s hard limit
-  remains.
+  min_listen_ms)`. With the defaults this is 6 s; a shorter `min_listen_ms`
+  does not shorten this wait. A value of 0 disables the timer; only the 120 s
+  hard limit remains.
 
 All the timeouts listed above are set in the configuration file; environment
 variables have no effect on them.
@@ -255,20 +255,23 @@ artificial speed-up through the WAV header or repeated resampling.
 
 Thresholds are derived from the background noise level and the speech level:
 
-- Utterance start: `max(gate, noise * 2, 0.008)`.
+- Utterance start: `max(gate, noise * 2, 0.008)`, confirmed by 4 consecutive
+  frames (80 ms). A knock or a cup clink is shorter and does not open it.
 - Utterance end: `max(gate * 0.5, noise * 1.2 + margin).min(speech *
-  0.8)`, where `margin = max(speech - noise, 0) * 0.25`.
+  0.8)`, where `margin = max(speech - noise, 0) * 0.25`. A short burst during
+  the trailing pause needs 3 consecutive frames (60 ms) to reset it, so an
+  impulse does not postpone the close.
 
 After silence is detected, the utterance ends after
 `assistant_silence_ms` (2500 ms by default), but not earlier than 20 ms.
 
-`assistant_min_listen_ms` (6 s by default) is the minimum time the
-microphone stays open after a trigger or a follow-up restart. If VAD sees the
-end of an utterance earlier, the recording is not closed: the microphone stays
-open until the minimum has elapsed, and speech can open the utterance again.
-Once the minimum has elapsed, `silence_ms` ends the recording. The maximum
-recording duration is limited to 120 s. Both parameters are config keys, not
-environment variables.
+`assistant_min_listen_ms` (1.5 s by default) is counted from the moment speech
+is first detected, not from the trigger. If VAD sees the end of an utterance
+earlier, the microphone stays open until this minimum has elapsed, and speech
+can open the utterance again. Waiting for the first speech is still controlled
+by `assistant_speech_timeout_ms` (6 s by default). The maximum recording
+duration is limited to 120 s. Both parameters are config keys, not environment
+variables.
 
 ### 5.3. Capture results
 
@@ -411,85 +414,44 @@ For details see [`testing.md`](testing.md).
 
 ## 10. Wake word
 
-Wake word detection is optional and disabled by default. Inference runs locally
-through `tract-onnx`; there is no `cpal`, ALSA dependency from the detector, or
-native ONNX Runtime. The detector uses the mic keeper's continuous 16 kHz mono
-stream, so no extra Pulse source is opened. A cheap RMS prefilter skips the
-expensive embedding model on quiet chunks without truncating the score history.
+Wake word detection runs locally through `tract-onnx` on the mic keeper's
+continuous 16 kHz mono stream. Detection is paused while an assistant turn owns
+the microphone and reset before it resumes.
 
-The frontend consumes 1280-sample (80 ms) chunks. A trigger is reported when at
-least `assistant_wakeword_min_hits` scores in the recent window are above
-`assistant_wakeword_threshold`, their average is above the threshold, and the
-current score falls below 0.1. `assistant_wakeword_cooldown_ms` limits repeated
-triggers. Detection is
-paused while an assistant turn owns the microphone, so TTS output cannot
-trigger another turn; the score history is reset and a fresh cooldown starts
-when detection resumes.
-
-`assistant_wakeword_vad_rms` is a cheap energy prefilter. Quiet 80 ms chunks
-below it skip the embedding model and reuse the silence baseline instead. The
-mel frontend still runs on the real samples, so lookback and the first sounds
-of a trigger are kept. The classifier still runs on every chunk to preserve
-the falling-edge trigger. Set the key to `0` to run the full frontend on every
-chunk.
-
-### 10.1. Model files
-
-The ONNX files live in `/data/capsula/wakeword` by default. Use
-`assistant_wakeword_dir` if they live elsewhere, for example `/models/wakeword`.
-Place all three files there yourself; none is bundled, downloaded, or staged by
-this project:
-
-- `melspectrogram.onnx`
-- `embedding_model.onnx`
-- the classifier named by `assistant_wakeword_model`
-
-Only the classifier defines the wake word. `melspectrogram.onnx` converts
-16 kHz PCM into mel frames, and `embedding_model.onnx` converts those frames
-into the 96-value embeddings the classifier expects. These two files must match
-the fixed frontend layout used by the detector.
-
-For reference, the openWakeWord v0.4.0 frontend files have these SHA-256 values:
-
-| File                  | SHA-256                                                          |
-|-----------------------|------------------------------------------------------------------|
-| `melspectrogram.onnx` | `ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f` |
-| `embedding_model.onnx`| `ba754db3cd768a524c655ea90655ee5e6055a43b8dfd29366a11e93716ae9e51` |
-
-Push your files with `adb push`, for example:
+Place `kws.onnx` and `kws_state.npz` in the wake word directory. The source
+model is the speaker's own `/usr/share/voice-agent/model.bin`. Use the one-time
+helper script; it pulls the model from adb and converts it with the vendored
+scripts in `deploy/wakeword/`:
 
 ```sh
+./deploy/prepare-marusia-wakeword.sh
 adb shell 'mkdir -p /data/capsula/wakeword'
-adb push /path/to/melspectrogram.onnx /data/capsula/wakeword/
-adb push /path/to/embedding_model.onnx /data/capsula/wakeword/
-adb push /path/to/my_classifier.onnx /data/capsula/wakeword/
+adb push dist/wakeword/kws.onnx /data/capsula/wakeword/
+adb push dist/wakeword/kws_state.npz /data/capsula/wakeword/
 ```
 
-No classifier is selected by default. Enable the trigger and name your file:
+The helper requires `python3`, `numpy`, `tflite`, and `onnx`. Manual conversion:
+
+```sh
+adb pull /usr/share/voice-agent/model.bin model.bin
+python3 deploy/wakeword/tflite_export.py model.bin marusia
+python3 deploy/wakeword/tflite_to_onnx.py marusia marusia/kws.onnx
+adb push marusia/kws.onnx /data/capsula/wakeword/
+adb push marusia/kws_state.npz /data/capsula/wakeword/
+```
 
 ```text
 assistant_wakeword_enabled=1
-assistant_wakeword_model=my_classifier.onnx
+assistant_wakeword_model=kws.onnx
+assistant_wakeword_state=kws_state.npz
+assistant_wakeword_threshold=0.93
+assistant_wakeword_min_hits=1
 ```
 
-Missing or invalid model files disable only the wake word trigger. `long_press`
-keeps working, and `capsulad --check` reports the wake word status without
-failing the check. Assistant keys are still required: without them no assistant
-turn can run, so the watcher is not started.
+`assistant_wakeword_vad_rms` is an RMS energy gate. Set it to `0` to disable it.
+`assistant_wakeword_cooldown_ms` limits repeated triggers. Missing or invalid
+model files disable only the wake word trigger.
 
-### 10.2. Verification and licensing
-
-The Rust frontend and all three models were checked offline against the
-official openWakeWord `tests/data/alexa_test.wav` clip (16 kHz mono, padded with
-silence). The classifier reached a high score on the word and produced one
-falling-edge trigger with the default threshold. On-device acoustic tuning is
-still recommended.
-
-openWakeWord code is Apache-2.0. The pretrained models are published under
-CC BY-NC-SA 4.0; commercial licensing is offered separately by the author.
-Issue `dscripka/openWakeWord#338` about the ONNX frontend model licensing is
-still unanswered, so do not assume the ONNX files are Apache-2.0. This project
-stays LGPL-3.0-or-later and neither bundles nor downloads ONNX files. The
-operator supplies the files and is responsible for their license. "Alexa" is an
-Amazon trademark; this project is not affiliated with or endorsed by Amazon and
-grants no trademark rights.
+The factory model is proprietary vendor data. This project does not bundle or
+download model files; the operator supplies them and is responsible for their
+license.

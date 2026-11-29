@@ -33,8 +33,7 @@ use crate::player::SoundsLaneControl;
 pub use config::{load_keys, AssistantKeys};
 pub use history::{History, Message};
 
-/// Short, spoken Ukrainian, no markdown. Deepgram Flux Ukrainian has no text
-/// normalization (Early Access), so ask the model to spell numbers and dates.
+/// Short spoken English, no markup or digits.
 pub const SYSTEM_PROMPT: &str = "You are a voice assistant on a smart speaker. Reply in English, briefly, naturally, and as if speaking. Write numbers, dates, and units as words, without digits. Do not use markup, lists, tables, emoji, or quotation marks. Do not add explanations about yourself. If you do not know the answer, say so in one sentence.";
 
 /// Guard against an accidentally pasted book becoming every LLM request.

@@ -95,7 +95,7 @@ Gesture recognition and the corresponding actions are described in
 ### 3.3 Assistant
 
 The assistant is activated by a `long_press` on the touch panel or by the
-optional openWakeWord trigger. Once activated, it temporarily pauses or ducks
+optional wake word trigger. Once activated, it temporarily pauses or ducks
 playback, captures audio from the microphone, processes the request, and plays
 back a voice response. Both triggers use the same orchestrator path.
 

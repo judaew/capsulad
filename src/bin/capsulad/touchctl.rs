@@ -8,7 +8,10 @@ use capsulad::touch::device::TouchStreamEvent;
 use capsulad::touch::discovery::discover;
 
 #[derive(clap::Parser)]
-#[command(name = "capsulad touchctl", about = "Touch panel and mic switch diagnostics")]
+#[command(
+    name = "capsulad touchctl",
+    about = "Touch panel and mic switch diagnostics"
+)]
 struct Args {
     /// Human-readable output instead of JSON Lines.
     #[arg(long)]

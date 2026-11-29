@@ -52,8 +52,8 @@ fn parse_env(text: &str) -> BTreeMap<String, String> {
     out
 }
 
-/// Read keys from the operator-owned file. Missing/empty keys are a config
-/// error: the daemon logs it and leaves `long_press` in its legacy UI mode.
+/// Read keys from the operator-owned file. Missing/empty keys disable the
+/// assistant voice flow; `long_press` keeps UI-only feedback.
 pub fn load_keys(cfg: &Config) -> CapResult<AssistantKeys> {
     let path = cfg.assistant_env_file();
     let text = std::fs::read_to_string(&path).map_err(|e| {
