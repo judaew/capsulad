@@ -279,7 +279,7 @@ async fn transcribe(
     client: &client::AssistantClient,
     wav: Vec<u8>,
     rate: u32,
-) -> CapResult<String> {
+) -> CapResult<client::Transcription> {
     let worker = client.clone();
     spawn_blocking(move || worker.transcribe(&wav, rate))
         .await
@@ -477,11 +477,16 @@ async fn conversation(
     let client = client::AssistantClient::new(ctx.cfg.clone(), ctx.keys.clone());
 
     let wav = wav::encode_wav(&samples, 16_000);
-    let transcript = transcribe(&client, wav, 16_000).await?;
+    let transcription = transcribe(&client, wav, 16_000).await?;
     // Log even an empty transcript: it is the only way to tell "Deepgram
     // returned no text" apart from a capture that never opened VAD.
-    tracing::info!(transcript = %transcript, "assistant STT result");
-    if transcript.is_empty() {
+    tracing::info!(
+        request_id = transcription.request_id.as_deref().unwrap_or(""),
+        transcript = %transcription.text,
+        annotated = %transcription.annotated,
+        "assistant STT result"
+    );
+    if transcription.text.is_empty() {
         return Err(CapError::Other("empty transcript".into()));
     }
     ensure_active(cancel)?;
@@ -509,7 +514,10 @@ async fn conversation(
         let mut history = ctx.history.lock().unwrap_or_else(|e| e.into_inner());
         history.maybe_reset();
         history.note_activity();
-        history.messages_with_current(&system_prompt, &transcript)
+        // Only the intent call sees confidence markers. History and later
+        // reply calls keep the clean transcript so markers cannot be learned
+        // as part of the assistant's own wording.
+        history.messages_with_current(&system_prompt, &transcription.annotated)
     };
     let client_llm = client.clone();
     let raw_envelope = spawn_blocking(move || client_llm.complete_intent(&messages))
@@ -530,7 +538,7 @@ async fn conversation(
                 None => {
                     let client_reply = client.clone();
                     let system = base_prompt.clone();
-                    let question = transcript.clone();
+                    let question = transcription.text.clone();
                     blocking_result(
                         spawn_blocking(move || {
                             client_reply.complete_reply(
@@ -640,7 +648,7 @@ async fn conversation(
                 tracing::info!(fact = %fact, "assistant tool result");
                 let client_reply = client.clone();
                 let system = base_prompt.clone();
-                let question = transcript.clone();
+                let question = transcription.text.clone();
                 blocking_result(
                     spawn_blocking(move || client_reply.complete_reply(&system, &question, &fact))
                         .await,
@@ -656,7 +664,7 @@ async fn conversation(
     }
     {
         let mut history = ctx.history.lock().unwrap_or_else(|e| e.into_inner());
-        history.add_exchange(&transcript, &reply);
+        history.add_exchange(&transcription.text, &reply);
     }
     ensure_active(cancel)?;
 

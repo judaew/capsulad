@@ -58,6 +58,12 @@ The WAV file is sent to Deepgram STT with:
   `assistant_stt_language`);
 - formatting `smart_format`.
 
+Deepgram also returns per-word `confidence`. Words below `0.65` are marked
+in the text sent to the intent call, for example `set volume to [plugs(0.42)]`.
+The clean transcript is used for dialogue history and the spoken reply prompt,
+so the markers never become part of the assistant's answer. Logs include the
+Deepgram `request_id` and the marked text for debugging one recognition.
+
 ### 1.4. Response generation
 
 While the LLM prepares the answer, the looping `thinking_loop` LED animation

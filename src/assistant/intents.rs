@@ -16,6 +16,7 @@ pub const MAX_FORECAST_DAYS: u8 = 16;
 /// the reply language is owned by `assistant_prompt.txt` alone.
 pub const INTENT_PROMPT: &str = "\
 Available intents. Reply with JSON only: {\"intent\":\"name\",\"slots\":{...},\"reply\":\"one short spoken sentence\"}.
+Words shown as [word(0.42)] in the request are low-confidence ASR guesses; the number is a confidence score, not part of the request.
 get_weather: Get the weather for a day. Slots: location (optional city name), days_ahead (optional integer 0..16; zero today, one tomorrow, two the day after tomorrow). If no location is given, use the configured home location. If no day is given, use today. Forecasts are available up to sixteen days ahead.
 get_current_time: Get the current time. Slot: timezone (optional IANA name such as America/New_York). If no time zone is given, use the device local time.
 get_current_date: Get today's date and weekday. Slot: timezone (optional IANA name). If no time zone is given, use the device local date.

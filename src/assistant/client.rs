@@ -14,6 +14,21 @@ use crate::assistant::history::Message;
 use crate::config::Config;
 use crate::error::{CapError, CapResult};
 
+/// Words below this confidence are marked as uncertain for the LLM.
+/// Deepgram recommends 0.65 as a high-precision error detector.
+const LOW_CONFIDENCE: f64 = 0.65;
+
+/// Deepgram transcript plus an LLM-facing copy with uncertain words marked.
+#[derive(Debug, Clone)]
+pub struct Transcription {
+    /// Clean transcript, safe to store in dialogue history.
+    pub text: String,
+    /// Transcript with `[word(0.42)]` markers for low-confidence words.
+    pub annotated: String,
+    /// Deepgram request id, useful when debugging one recognition.
+    pub request_id: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct AssistantClient {
     cfg: Arc<Config>,
@@ -83,6 +98,46 @@ fn chat_body(
     Ok(serde_json::to_vec(&request)?)
 }
 
+/// Build the clean transcript and the LLM-facing copy from a Deepgram response.
+/// `punctuated_word` is preferred so smart formatting stays in the marked text.
+fn parse_transcript(json: &serde_json::Value) -> (String, String, Option<String>) {
+    let alternative = &json["results"]["channels"][0]["alternatives"][0];
+    let text = alternative["transcript"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let request_id = json["metadata"]["request_id"].as_str().map(str::to_string);
+    let Some(words) = alternative["words"].as_array() else {
+        return (text.clone(), text, request_id);
+    };
+
+    let mut annotated = String::new();
+    for word in words {
+        let Some(token) = word["punctuated_word"]
+            .as_str()
+            .or_else(|| word["word"].as_str())
+            .filter(|token| !token.is_empty())
+        else {
+            continue;
+        };
+        if !annotated.is_empty() {
+            annotated.push(' ');
+        }
+        let confidence = word["confidence"].as_f64();
+        if confidence.is_some_and(|value| value < LOW_CONFIDENCE) {
+            annotated.push('[');
+            annotated.push_str(token);
+            annotated.push('(');
+            annotated.push_str(&format!("{:.2}", confidence.unwrap_or(0.0)));
+            annotated.push_str(")]");
+        } else {
+            annotated.push_str(token);
+        }
+    }
+    (text, annotated, request_id)
+}
+
 impl AssistantClient {
     pub fn new(cfg: Arc<Config>, keys: Arc<AssistantKeys>) -> AssistantClient {
         AssistantClient {
@@ -113,8 +168,9 @@ impl AssistantClient {
 
     /// Transcribe a WAV body. `sample_rate` is only used for logging here: it
     /// is already encoded in the WAV header. Empty transcript is a valid (but
-    /// unusable) result, handled by the caller.
-    pub fn transcribe(&self, wav: &[u8], sample_rate: u32) -> CapResult<String> {
+    /// unusable) result, handled by the caller. Low-confidence words are
+    /// marked only in `annotated`, never in `text`.
+    pub fn transcribe(&self, wav: &[u8], sample_rate: u32) -> CapResult<Transcription> {
         let url = stt_url(&self.cfg);
         tracing::debug!(%url, sample_rate, bytes = wav.len(), "Deepgram STT request");
         let response = self
@@ -133,12 +189,18 @@ impl AssistantClient {
             return Err(Self::status_error("Deepgram STT", status, &body));
         }
         let json: serde_json::Value = serde_json::from_slice(&body)?;
-        let transcript = json["results"]["channels"][0]["alternatives"][0]["transcript"]
-            .as_str()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        Ok(transcript)
+        let (text, annotated, request_id) = parse_transcript(&json);
+        tracing::debug!(
+            request_id = request_id.as_deref().unwrap_or(""),
+            transcript = %text,
+            annotated = %annotated,
+            "Deepgram STT parsed"
+        );
+        Ok(Transcription {
+            text,
+            annotated,
+            request_id,
+        })
     }
 
     /// OpenAI-compatible chat completion. Thinking is disabled explicitly.
@@ -327,6 +389,45 @@ mod tests {
         assert!(tts.contains("model=flux-hannah-en"));
         assert!(tts.contains("encoding=mp3"));
         assert!(tts.contains("expressivity=2"));
+    }
+
+    #[test]
+    fn stt_response_marks_low_confidence_words_only_in_annotated_copy() {
+        let response = serde_json::json!({
+            "metadata": { "request_id": "req-1" },
+            "results": {
+                "channels": [{
+                    "alternatives": [{
+                        "transcript": "set volume to plugs",
+                        "words": [
+                            { "word": "set", "punctuated_word": "Set", "confidence": 0.99 },
+                            { "word": "volume", "punctuated_word": "volume", "confidence": 0.97 },
+                            { "word": "to", "punctuated_word": "to", "confidence": 0.95 },
+                            { "word": "plugs", "punctuated_word": "plugs", "confidence": 0.42 }
+                        ]
+                    }]
+                }]
+            }
+        });
+        let (text, annotated, request_id) = parse_transcript(&response);
+        assert_eq!(text, "set volume to plugs");
+        assert_eq!(annotated, "Set volume to [plugs(0.42)]");
+        assert_eq!(request_id.as_deref(), Some("req-1"));
+    }
+
+    #[test]
+    fn stt_response_without_words_keeps_transcript_unchanged() {
+        let response = serde_json::json!({
+            "results": {
+                "channels": [{
+                    "alternatives": [{ "transcript": "hello" }]
+                }]
+            }
+        });
+        let (text, annotated, request_id) = parse_transcript(&response);
+        assert_eq!(text, "hello");
+        assert_eq!(annotated, "hello");
+        assert!(request_id.is_none());
     }
 
     #[test]
