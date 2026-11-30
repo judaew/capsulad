@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::anim::timeline;
+use crate::assistant::intents::AssistantAction;
 use crate::assistant::{self, AssistantContext, AssistantKeys, History};
 use crate::audio::airplay::{self, AirplayEvent, AirplayService};
 use crate::bluetooth::avrcp::AvrcpCommand;
@@ -43,6 +44,8 @@ struct VolumeState {
     /// Last 10% step already announced with `13_volume_touch`. A sound is
     /// played only when the target crosses a 10% boundary (0, 10, 20, ...).
     last_sound_step: Option<u32>,
+    /// Level restored by `unmute`; remembered when `mute` sets volume to zero.
+    last_nonzero: Option<u32>,
     pactl_available: bool,
 }
 
@@ -54,6 +57,7 @@ impl VolumeState {
             cumulative_deg: 0.0,
             last_apply: Instant::now() - Duration::from_secs(3600),
             last_sound_step: None,
+            last_nonzero: None,
             pactl_available: true,
         }
     }
@@ -147,6 +151,10 @@ pub struct Orchestrator {
     assistant_restore_play: Arc<Mutex<Option<bool>>>,
     /// Baseline for the local music queue across superseded assistant turns.
     local_restore_play: Arc<Mutex<Option<bool>>>,
+    /// Explicit play/pause/track command from voice must win over cleanup.
+    assistant_playback_override: Arc<AtomicBool>,
+    /// Home weather forecast used as assistant prompt context.
+    assistant_weather: assistant::weather::WeatherCache,
     assistant_duck: Arc<AtomicBool>,
     assistant_level: Arc<AtomicU32>,
     assistant_cancel: Option<Arc<AtomicBool>>,
@@ -199,9 +207,10 @@ impl Orchestrator {
         {
             let m = led_manager.clone();
             let shutdown = Arc::new(AtomicBool::new(false));
+            let volume_led_off_ms = cfg.volume_led_off_ms;
             std::thread::Builder::new()
                 .name("led-watcher".into())
-                .spawn(move || m.watch_deferred(shutdown))
+                .spawn(move || m.watch_deferred(shutdown, volume_led_off_ms))
                 .map_err(CapError::other)?;
         }
 
@@ -252,6 +261,15 @@ impl Orchestrator {
             cfg.assistant_history_pairs,
             cfg.assistant_history_idle_min,
         )));
+        let weather_cfg = if assistant_keys.is_some() {
+            cfg.clone()
+        } else {
+            Arc::new(Config {
+                assistant_weather_refresh_min: 0,
+                ..(*cfg).clone()
+            })
+        };
+        let assistant_weather = assistant::weather::WeatherCache::start(weather_cfg);
 
         // Event bus.
         let (events_tx, events_rx) = mpsc::channel(256);
@@ -345,6 +363,8 @@ impl Orchestrator {
             assistant_history,
             assistant_restore_play: Arc::new(Mutex::new(None)),
             local_restore_play: Arc::new(Mutex::new(None)),
+            assistant_playback_override: Arc::new(AtomicBool::new(false)),
+            assistant_weather,
             assistant_duck: Arc::new(AtomicBool::new(false)),
             assistant_level: Arc::new(AtomicU32::new(0)),
             assistant_cancel: None,
@@ -394,6 +414,10 @@ impl Orchestrator {
             }
         }
 
+        // Assistant device commands are acknowledged before TTS starts.
+        let (assistant_action_tx, mut assistant_action_rx) =
+            mpsc::channel::<(AssistantAction, oneshot::Sender<()>)>(8);
+
         // Assistant task context is complete only once the BT command channel
         // exists.
         if let Some(keys) = &self.assistant_keys {
@@ -411,6 +435,9 @@ impl Orchestrator {
                 bt_cmds: Some(bt_cmd_tx.clone()),
                 music_tx: self.music.as_ref().map(|m| m.command_sender()),
                 music_status: self.music.as_ref().map(|m| m.probe()),
+                actions_tx: Some(assistant_action_tx.clone()),
+                playback_override: self.assistant_playback_override.clone(),
+                weather: self.assistant_weather.clone(),
                 history: self.assistant_history.clone(),
                 restore_play: self.assistant_restore_play.clone(),
                 local_restore_play: self.local_restore_play.clone(),
@@ -446,6 +473,14 @@ impl Orchestrator {
                 },
                 ev = bt_event_rx.recv() => match ev {
                     Some(ev) => DaemonEvent::Bluetooth(ev),
+                    None => break,
+                },
+                action = assistant_action_rx.recv() => match action {
+                    Some((action, ack)) => {
+                        self.handle_assistant_action(action).await;
+                        let _ = ack.send(());
+                        continue;
+                    }
                     None => break,
                 },
                 _ = sigterm.recv() => {
@@ -661,6 +696,9 @@ impl Orchestrator {
                 self.volume.cumulative_deg = total_deg;
                 let target = self.volume.target(&cfg);
                 self.volume.current = target;
+                if target > 0 {
+                    self.volume.last_nonzero = Some(target);
+                }
 
                 // LED: live volume seek frame (spec 16.2: `volume`; 0% ->
                 // `volume_mute`). This runs in both routes — the source owns
@@ -727,6 +765,77 @@ impl Orchestrator {
         } else {
             apply_pulse_volume(pct, &mut self.volume.pactl_available).await;
         }
+    }
+
+    /// Voice-driven volume change: same route and feedback as the rotate
+    /// gesture, but with an absolute or relative target from the model.
+    async fn voice_set_volume(&mut self, pct: u32) {
+        self.volume.current = pct;
+        if pct == 0 {
+            self.play_anim(LedOwner::Volume, "volume_mute", false, None);
+        } else {
+            self.volume.last_nonzero = Some(pct);
+            self.show_volume_frame(pct);
+            self.play_sound(SND_VOLUME_TOUCH, true);
+        }
+        self.volume.last_sound_step = Some(pct / 10);
+        self.led_manager
+            .off_after(LedOwner::Volume, self.cfg.volume_led_off_ms);
+        self.apply_volume(pct).await;
+        tracing::info!(mus_volume = pct, "assistant volume command applied");
+    }
+
+    /// Execute a device command selected by the assistant. Playback commands
+    /// mark an override so the assistant's cleanup does not undo the user's
+    /// explicit choice.
+    async fn handle_assistant_action(&mut self, action: AssistantAction) {
+        match action {
+            AssistantAction::SetVolume { level } => self.voice_set_volume(u32::from(level)).await,
+            AssistantAction::AdjustVolume { delta } => {
+                let target = (self.volume.current as i32 + i32::from(delta)).clamp(0, 100);
+                self.voice_set_volume(target as u32).await;
+            }
+            AssistantAction::Mute => {
+                if self.volume.current > 0 {
+                    self.volume.last_nonzero = Some(self.volume.current);
+                }
+                self.voice_set_volume(0).await;
+            }
+            AssistantAction::Unmute => {
+                let target = self
+                    .volume
+                    .last_nonzero
+                    .unwrap_or(self.cfg.mus_volume_default);
+                self.voice_set_volume(target).await;
+            }
+            AssistantAction::Play => {
+                self.assistant_playback_override
+                    .store(true, Ordering::SeqCst);
+                self.media_cmd(AvrcpCommand::Play, MusicCommand::Toggle)
+                    .await;
+                self.play_anim(LedOwner::Gesture, "start_track", false, None);
+            }
+            AssistantAction::Pause => {
+                self.assistant_playback_override
+                    .store(true, Ordering::SeqCst);
+                self.media_cmd(AvrcpCommand::Pause, MusicCommand::Pause)
+                    .await;
+                self.play_anim(LedOwner::Gesture, "pause_track", false, None);
+            }
+            AssistantAction::NextTrack => {
+                self.assistant_playback_override
+                    .store(true, Ordering::SeqCst);
+                self.media_cmd(AvrcpCommand::Next, MusicCommand::Next).await;
+                self.play_anim(LedOwner::Gesture, "next_track", false, None);
+            }
+            AssistantAction::PreviousTrack => {
+                self.assistant_playback_override
+                    .store(true, Ordering::SeqCst);
+                self.media_cmd(AvrcpCommand::Prev, MusicCommand::Prev).await;
+                self.play_anim(LedOwner::Gesture, "prev_track", false, None);
+            }
+        }
+        tracing::info!(?action, "assistant action handled");
     }
 
     async fn on_airplay(&mut self, ev: AirplayEvent) {
@@ -1009,6 +1118,7 @@ impl Orchestrator {
             handle.abort();
         }
         self.assistant_mic_keeper_stop.store(true, Ordering::SeqCst);
+        self.assistant_weather.stop();
         self.wakeword_active.store(true, Ordering::SeqCst);
         if let Some(handle) = self.assistant_mic_keeper.take() {
             // `pa_simple_read` blocks while audio flows; detaching is enough

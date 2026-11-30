@@ -100,11 +100,13 @@ playback, captures audio from the microphone, processes the request, and plays
 back a voice response. Both triggers use the same orchestrator path.
 
 Speech recognition, request processing, and speech synthesis use external
-services. While the assistant is running, normal playback is ducked but the
-Bluetooth connection remains active.
+services. The model selects a compact intent and may use local tools for weather
+and time facts. While the assistant is running, normal playback is ducked but
+the Bluetooth connection remains active.
 
 After the request completes or is cancelled, the previous audio playback
-state is restored.
+state is restored. An explicit voice command to play, pause or change track
+overrides that restore baseline.
 
 See [`assistant.md`](assistant.md) for details.
 

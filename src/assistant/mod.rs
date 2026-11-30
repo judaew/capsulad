@@ -9,9 +9,12 @@
 pub mod audio;
 pub mod client;
 pub mod config;
+pub mod datetime;
 pub mod history;
+pub mod intents;
 pub mod wake;
 pub mod wav;
+pub mod weather;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +24,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::{spawn_blocking, JoinError};
 
 use crate::anim::model::Animation;
+use crate::assistant::intents::AssistantAction;
 use crate::bluetooth::{AssistantPauseState, BtCommand};
 use crate::config::Config;
 use crate::daemon::actions::SND_LISTENING_START;
@@ -129,6 +133,13 @@ pub struct AssistantContext {
     /// Read-only view of the local music worker, used to remember whether a
     /// track was playing before the trigger.
     pub music_status: Option<MusicStatusProbe>,
+    /// Device commands are executed by the orchestrator and acknowledged
+    /// before the spoken answer starts.
+    pub actions_tx: Option<mpsc::Sender<(AssistantAction, oneshot::Sender<()>)>>,
+    /// Set when the user explicitly changed playback: cleanup must not undo it.
+    pub playback_override: Arc<AtomicBool>,
+    /// Home weather forecast, refreshed in the background.
+    pub weather: weather::WeatherCache,
     pub history: Arc<Mutex<History>>,
     /// Baseline "was music playing" for a chain of superseded turns. It is
     /// written once by the first trigger and cleared only after a turn
@@ -259,6 +270,11 @@ fn blocking_error(e: JoinError) -> CapError {
     CapError::other(format!("assistant worker failed: {e}"))
 }
 
+/// Flatten `spawn_blocking(...)` followed by a fallible blocking operation.
+fn blocking_result<T>(result: Result<CapResult<T>, JoinError>) -> CapResult<T> {
+    result.map_err(blocking_error)?
+}
+
 async fn transcribe(
     client: &client::AssistantClient,
     wav: Vec<u8>,
@@ -285,7 +301,12 @@ fn should_resume(state: AssistantPauseState) -> bool {
 /// caller can still restore audio state in `run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TurnEnd {
-    Answered,
+    /// Weather facts, device commands and social closers end the session: the
+    /// assistant LED is released and follow-up does not re-arm. Ordinary
+    /// answers keep it.
+    Answered {
+        ends_session: bool,
+    },
     NoSpeech,
 }
 
@@ -323,7 +344,12 @@ pub async fn run(ctx: AssistantContext, cancel: Arc<AtomicBool>) -> CapResult<()
     loop {
         let followup = turn > 0;
         match conversation(&ctx, &cancel, followup).await {
-            Ok(TurnEnd::Answered) => {}
+            Ok(TurnEnd::Answered { ends_session }) => {
+                if ends_session {
+                    tracing::info!("assistant ended the session without follow-up");
+                    break;
+                }
+            }
             Ok(TurnEnd::NoSpeech) => {
                 if followup {
                     tracing::info!("assistant follow-up ended on silence");
@@ -357,8 +383,13 @@ pub async fn run(ctx: AssistantContext, cancel: Arc<AtomicBool>) -> CapResult<()
     ctx.level.store(0, Ordering::SeqCst);
     ctx.led_manager.clear_owner(LedOwner::Assistant);
     ctx.duck.store(false, Ordering::SeqCst);
-    ctx.resume_music(restore_play).await;
-    ctx.resume_music_lane(restore_local_play);
+    // An explicit play/pause/track command from the user wins: do not restore
+    // the state captured when the assistant was triggered.
+    if !ctx.playback_override.load(Ordering::SeqCst) {
+        ctx.resume_music(restore_play).await;
+        ctx.resume_music_lane(restore_local_play);
+    }
+    ctx.playback_override.store(false, Ordering::SeqCst);
     *ctx.restore_play.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *ctx.local_restore_play
         .lock()
@@ -459,7 +490,21 @@ async fn conversation(
     // indicator instead of a silent/dark mic animation.
     ctx.show_thinking();
 
-    let system_prompt = load_system_prompt(&ctx.cfg);
+    let base_prompt = load_system_prompt(&ctx.cfg);
+    let mut system_prompt = base_prompt.clone();
+    system_prompt.push_str("\n\n");
+    system_prompt.push_str(intents::INTENT_PROMPT);
+    system_prompt.push_str("\n\nContext:\n");
+    system_prompt.push_str(&datetime::local_context_line());
+    if let Some(line) = ctx
+        .weather
+        .snapshot()
+        .map(|s| s.context_line())
+        .filter(|s| !s.is_empty())
+    {
+        system_prompt.push('\n');
+        system_prompt.push_str(&line);
+    }
     let messages = {
         let mut history = ctx.history.lock().unwrap_or_else(|e| e.into_inner());
         history.maybe_reset();
@@ -467,16 +512,151 @@ async fn conversation(
         history.messages_with_current(&system_prompt, &transcript)
     };
     let client_llm = client.clone();
-    let answer = spawn_blocking(move || client_llm.complete(&messages))
+    let raw_envelope = spawn_blocking(move || client_llm.complete_intent(&messages))
         .await
         .map_err(blocking_error)??;
-    let answer = answer.trim().to_string();
-    if answer.is_empty() {
+    ensure_active(cancel)?;
+
+    let envelope = match intents::parse(&raw_envelope) {
+        Ok(envelope) => envelope,
+        Err(e) => {
+            let preview: String = raw_envelope.chars().take(300).collect();
+            tracing::warn!(error = %e, preview = %preview, "intent envelope invalid; using model reply");
+            // A bad slot must not be read as JSON. Prefer the reply already
+            // written by the model in the prompt language; if it is missing,
+            // ask for a short spoken error with the same prompt.
+            let reply = match intents::reply_from_raw(&raw_envelope) {
+                Some(reply) => reply,
+                None => {
+                    let client_reply = client.clone();
+                    let system = base_prompt.clone();
+                    let question = transcript.clone();
+                    blocking_result(
+                        spawn_blocking(move || {
+                            client_reply.complete_reply(
+                                &system,
+                                &question,
+                                "The request could not be understood.",
+                            )
+                        })
+                        .await,
+                    )?
+                }
+            };
+            intents::Envelope {
+                intent: intents::Intent::Chat { reply },
+                reply: None,
+            }
+        }
+    };
+    ensure_active(cancel)?;
+    tracing::info!(intent = ?envelope.intent, "assistant intent");
+
+    // Control commands are applied before TTS so the device reacts without
+    // waiting for speech synthesis. Weather facts, device commands and social
+    // closers end the session: follow-up listening would otherwise keep the
+    // assistant LED lit.
+    let ends_session = envelope.intent.ends_session();
+    if let Some(action) = envelope.intent.action() {
+        if let Some(tx) = &ctx.actions_tx {
+            let (ack_tx, ack_rx) = oneshot::channel();
+            if tx.send((action, ack_tx)).await.is_err() || ack_rx.await.is_err() {
+                return Err(CapError::Other("assistant action channel closed".into()));
+            }
+            tracing::info!(?action, "assistant device action applied");
+        }
+    }
+    ensure_active(cancel)?;
+
+    let reply = match &envelope.intent {
+        intents::Intent::Chat { reply } | intents::Intent::Acknowledge { reply } => reply.clone(),
+        other => {
+            // Cached home weather for today/tomorrow/day-after-tomorrow is
+            // already in the prompt context; no second call is needed.
+            let home_days = ctx.weather.snapshot().map_or(0, |s| s.days.len());
+            let home_weather_in_context = matches!(
+                other,
+                intents::Intent::GetWeather {
+                    location: None,
+                    days_ahead
+                } if usize::from(*days_ahead) < home_days
+            );
+            let needs_fact = match other {
+                intents::Intent::GetWeather { location: None, .. } => {
+                    !home_weather_in_context || envelope.reply.is_none()
+                }
+                _ => other.needs_tool_result() || envelope.reply.is_none(),
+            };
+            if needs_fact {
+                // Tool failures become a spoken error in the prompt language,
+                // not an error animation with no answer.
+                let result: CapResult<String> = match other {
+                    intents::Intent::GetWeather {
+                        location,
+                        days_ahead,
+                    } => {
+                        let days = usize::from(*days_ahead);
+                        if let Some(name) = location {
+                            let cfg = ctx.cfg.clone();
+                            let name = name.clone();
+                            blocking_result(
+                                spawn_blocking(move || weather::named_fact(&cfg, &name, days))
+                                    .await,
+                            )
+                        } else {
+                            let snapshot = match ctx.weather.snapshot() {
+                                Some(snapshot) => Some(snapshot),
+                                None => {
+                                    let cfg = ctx.cfg.clone();
+                                    let cache = ctx.weather.clone();
+                                    blocking_result(
+                                        spawn_blocking(move || cache.refresh_now(&cfg)).await,
+                                    )
+                                    .ok()
+                                }
+                            };
+                            snapshot
+                                .ok_or_else(|| CapError::Other("home weather unavailable".into()))?
+                                .fact_line(days)
+                        }
+                    }
+                    intents::Intent::GetCurrentTime { timezone } => match timezone {
+                        Some(timezone) => datetime::zoned_fact(timezone, false),
+                        None => Ok(datetime::local_fact(false)),
+                    },
+                    intents::Intent::GetCurrentDate { timezone } => match timezone {
+                        Some(timezone) => datetime::zoned_fact(timezone, true),
+                        None => Ok(datetime::local_fact(true)),
+                    },
+                    _ => Ok("The requested action was completed.".to_string()),
+                };
+                let fact = match result {
+                    Ok(fact) => fact,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "assistant tool failed");
+                        "The tool could not provide the requested information.".to_string()
+                    }
+                };
+                tracing::info!(fact = %fact, "assistant tool result");
+                let client_reply = client.clone();
+                let system = base_prompt.clone();
+                let question = transcript.clone();
+                blocking_result(
+                    spawn_blocking(move || client_reply.complete_reply(&system, &question, &fact))
+                        .await,
+                )?
+            } else {
+                envelope.reply.clone().unwrap_or_default()
+            }
+        }
+    };
+    let reply = reply.trim().to_string();
+    if reply.is_empty() {
         return Err(CapError::Other("empty LLM answer".into()));
     }
     {
         let mut history = ctx.history.lock().unwrap_or_else(|e| e.into_inner());
-        history.add_exchange(&transcript, &answer);
+        history.add_exchange(&transcript, &reply);
     }
     ensure_active(cancel)?;
 
@@ -488,7 +668,7 @@ async fn conversation(
     ctx.clear_sounds();
     ctx.level.store(0, Ordering::SeqCst);
     let client_tts = client.clone();
-    let mp3 = spawn_blocking(move || client_tts.synthesize(&answer))
+    let mp3 = spawn_blocking(move || client_tts.synthesize(&reply))
         .await
         .map_err(blocking_error)??;
     ensure_active(cancel)?;
@@ -499,7 +679,7 @@ async fn conversation(
     spawn_blocking(move || audio::play_answer(&cfg, &mp3, &level, &tts_cancel))
         .await
         .map_err(blocking_error)??;
-    Ok(TurnEnd::Answered)
+    Ok(TurnEnd::Answered { ends_session })
 }
 
 fn ensure_active(cancel: &AtomicBool) -> CapResult<()> {

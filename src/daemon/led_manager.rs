@@ -3,7 +3,7 @@
 //! replaces; `off_after` timers are generation-bound so an old timer can
 //! never turn off LEDs of a newer animation.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -409,7 +409,9 @@ impl LedManager {
     }
 
     /// Watcher loop for deferred volume frames (call in a background thread).
-    pub fn watch_deferred(self: &Arc<LedManager>, shutdown: Arc<std::sync::atomic::AtomicBool>) {
+    /// A deferred frame is shown only after the higher-priority run releases
+    /// the LEDs, so it needs its own off timer just like an immediate frame.
+    pub fn watch_deferred(self: &Arc<LedManager>, shutdown: Arc<AtomicBool>, volume_off_ms: u64) {
         loop {
             if shutdown.load(Ordering::SeqCst) {
                 return;
@@ -420,6 +422,7 @@ impl LedManager {
                 let pending = self.pending_volume.lock().expect("pending lock").take();
                 if let Some(frame) = pending {
                     self.show_frame(LedOwner::Volume, frame, None);
+                    self.off_after(LedOwner::Volume, volume_off_ms);
                     let _ = self.notify_tx.send(LedNotify::DeferredApplied);
                 }
             }
@@ -501,6 +504,43 @@ mod tests {
         // Volume frame during higher-priority pairing: deferred, not shown.
         m.volume_frame([[9, 9, 9]; 13]);
         assert!(m.pending_volume.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn deferred_volume_frame_turns_off_after_delay() {
+        let (tx, rx) = channel();
+        let m = LedManager::new(leds(), tx);
+        // Assistant owns the LEDs while the spoken answer plays.
+        m.run_animation(LedOwner::Assistant, anim(0.25), false, None);
+        std::thread::sleep(Duration::from_millis(30));
+        // Volume is deferred until the assistant releases the LEDs.
+        m.volume_frame([[9, 9, 9]; 13]);
+        assert!(m.pending_volume.lock().unwrap().is_some());
+
+        let watcher = m.clone();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let watcher_shutdown = shutdown.clone();
+        let handle = std::thread::Builder::new()
+            .name("test-led-watcher".into())
+            .spawn(move || watcher.watch_deferred(watcher_shutdown, 50))
+            .unwrap();
+
+        let mut applied = false;
+        let mut off = false;
+        while let Ok(n) = rx.recv_timeout(Duration::from_millis(1500)) {
+            match n {
+                LedNotify::DeferredApplied => applied = true,
+                LedNotify::OffAfterFired { .. } if applied => off = true,
+                _ => {}
+            }
+            if applied && off {
+                break;
+            }
+        }
+        shutdown.store(true, Ordering::SeqCst);
+        handle.join().unwrap();
+        assert!(applied, "deferred volume frame was not applied");
+        assert!(off, "deferred volume frame had no off timer");
     }
 
     #[test]

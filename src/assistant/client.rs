@@ -47,7 +47,12 @@ fn tts_url(cfg: &Config) -> String {
     )
 }
 
-fn chat_body(model: &str, messages: &[Message]) -> CapResult<Vec<u8>> {
+fn chat_body(
+    model: &str,
+    messages: &[Message],
+    max_tokens: u32,
+    temperature: f64,
+) -> CapResult<Vec<u8>> {
     #[derive(Serialize)]
     struct ChatRequest<'a> {
         model: &'a str,
@@ -65,11 +70,12 @@ fn chat_body(model: &str, messages: &[Message]) -> CapResult<Vec<u8>> {
     }
 
     // DeepSeek enables thinking by default; it must be disabled explicitly.
+    // Intent extraction uses a low temperature for a stable JSON envelope.
     let request = ChatRequest {
         model,
         messages,
-        max_tokens: 2048,
-        temperature: 1.0,
+        max_tokens,
+        temperature,
         top_p: 0.95,
         stream: false,
         thinking: ThinkingToggle { kind: "disabled" },
@@ -140,7 +146,14 @@ impl AssistantClient {
     pub fn complete(&self, messages: &[Message]) -> CapResult<String> {
         let started = Instant::now();
         let model = self.cfg.assistant_llm_model.trim();
-        let text = self.chat(&self.cfg.assistant_llm_url, &self.keys.llm, model, messages)?;
+        let text = self.chat(
+            &self.cfg.assistant_llm_url,
+            &self.keys.llm,
+            model,
+            messages,
+            2048,
+            1.0,
+        )?;
         tracing::info!(
             provider = "LLM",
             model,
@@ -151,9 +164,73 @@ impl AssistantClient {
         Ok(text)
     }
 
+    /// First assistant call: select an intent, extract slots and provide a
+    /// short reply in the language of the system prompt. One compact call,
+    /// no provider tool schemas.
+    pub fn complete_intent(&self, messages: &[Message]) -> CapResult<String> {
+        let started = Instant::now();
+        let model = self.cfg.assistant_llm_model.trim();
+        let text = self.chat(
+            &self.cfg.assistant_llm_url,
+            &self.keys.llm,
+            model,
+            messages,
+            256,
+            0.2,
+        )?;
+        tracing::info!(
+            provider = "LLM",
+            model,
+            thinking = false,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "LLM intent envelope"
+        );
+        Ok(text)
+    }
+
+    /// Second assistant call for tool results: formulate the spoken answer
+    /// from a known fact, in the language of the system prompt.
+    pub fn complete_reply(&self, system: &str, question: &str, fact: &str) -> CapResult<String> {
+        let started = Instant::now();
+        let model = self.cfg.assistant_llm_model.trim();
+        let system_text = format!(
+            "{system}\nWrite numbers, dates and units as words, never digits. Do not use markup or quotation marks."
+        );
+        let messages = vec![
+            Message::system(system_text),
+            Message::user(format!(
+                "The user said: {question}\nThe tool returned: {fact}\nAnswer with one short spoken sentence."
+            )),
+        ];
+        let text = self.chat(
+            &self.cfg.assistant_llm_url,
+            &self.keys.llm,
+            model,
+            &messages,
+            128,
+            0.7,
+        )?;
+        tracing::info!(
+            provider = "LLM",
+            model,
+            thinking = false,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "LLM tool reply"
+        );
+        Ok(text)
+    }
+
     /// One OpenAI-compatible chat request. DeepSeek explicitly disables its
     /// default thinking mode.
-    fn chat(&self, url: &str, key: &str, model: &str, messages: &[Message]) -> CapResult<String> {
+    fn chat(
+        &self,
+        url: &str,
+        key: &str,
+        model: &str,
+        messages: &[Message],
+        max_tokens: u32,
+        temperature: f64,
+    ) -> CapResult<String> {
         #[derive(Deserialize)]
         struct ChatResponse {
             choices: Vec<ChatChoice>,
@@ -167,7 +244,7 @@ impl AssistantClient {
             content: Option<String>,
         }
 
-        let body = chat_body(model, messages)?;
+        let body = chat_body(model, messages, max_tokens, temperature)?;
         tracing::debug!(provider = "DeepSeek", model, thinking = false, %url, "LLM chat request");
         let response = self
             .llm
@@ -265,12 +342,19 @@ mod tests {
     #[test]
     fn llm_request_explicitly_disables_deepseek_thinking() {
         let messages: Vec<Message> = Vec::new();
-        let body = chat_body("deepseek-flash", &messages).unwrap();
+        let body = chat_body("deepseek-flash", &messages, 2048, 1.0).unwrap();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["model"], "deepseek-flash");
         assert_eq!(v["thinking"]["type"], "disabled");
         assert!(v.get("chat_template_kwargs").is_none());
         assert_eq!(v["max_tokens"], 2048);
+        assert_eq!(v["temperature"], 1.0);
+
+        let intent_body = chat_body("deepseek-flash", &messages, 256, 0.2).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&intent_body).unwrap();
+        assert_eq!(v["max_tokens"], 256);
+        assert_eq!(v["temperature"], 0.2);
+        assert_eq!(v["thinking"]["type"], "disabled");
     }
 
     #[test]

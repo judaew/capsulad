@@ -101,6 +101,19 @@ pub struct Config {
     pub assistant_llm_model: String,
     pub assistant_tts_url: String,
     pub assistant_tts_model: String,
+    /// Home coordinates used when the model does not pass a location.
+    /// Both zero means "not configured": no home weather is available.
+    pub assistant_latitude: f64,
+    pub assistant_longitude: f64,
+    /// Open-Meteo forecast endpoint (no key required).
+    pub assistant_weather_url: String,
+    /// Open-Meteo geocoding endpoint, used when the model passes a city.
+    pub assistant_weather_geocode_url: String,
+    pub assistant_weather_timeout_s: u64,
+    /// Background refresh in minutes; 0 disables the background cache.
+    pub assistant_weather_refresh_min: u64,
+    /// Forecast days to cache (0..16); Open-Meteo's hard limit is 16.
+    pub assistant_weather_forecast_days: u8,
     /// AEC/beamformed Pulse source used for STT (`speex` on the device).
     pub assistant_mic_source: String,
     /// Fixed-volume sink for the spoken answer (same one UI sounds use).
@@ -193,6 +206,13 @@ impl Default for Config {
             assistant_llm_model: "deepseek-flash".into(),
             assistant_tts_url: "https://api.deepgram.com/v2/speak".into(),
             assistant_tts_model: "flux-hannah-en".into(),
+            assistant_latitude: 0.0,
+            assistant_longitude: 0.0,
+            assistant_weather_url: "https://api.open-meteo.com/v1/forecast".into(),
+            assistant_weather_geocode_url: "https://geocoding-api.open-meteo.com/v1/search".into(),
+            assistant_weather_timeout_s: 10,
+            assistant_weather_refresh_min: 15,
+            assistant_weather_forecast_days: 16,
             assistant_mic_source: "speex".into(),
             assistant_sink: "awsm_sink".into(),
             assistant_max_record_s: 120,
@@ -273,6 +293,25 @@ impl fmt::Display for Config {
         put!("assistant_llm_model", &self.assistant_llm_model);
         put!("assistant_tts_url", &self.assistant_tts_url);
         put!("assistant_tts_model", &self.assistant_tts_model);
+        put!("assistant_latitude", self.assistant_latitude);
+        put!("assistant_longitude", self.assistant_longitude);
+        put!("assistant_weather_url", &self.assistant_weather_url);
+        put!(
+            "assistant_weather_geocode_url",
+            &self.assistant_weather_geocode_url
+        );
+        put!(
+            "assistant_weather_timeout_s",
+            self.assistant_weather_timeout_s
+        );
+        put!(
+            "assistant_weather_refresh_min",
+            self.assistant_weather_refresh_min
+        );
+        put!(
+            "assistant_weather_forecast_days",
+            self.assistant_weather_forecast_days
+        );
         put!("assistant_mic_source", &self.assistant_mic_source);
         put!("assistant_sink", &self.assistant_sink);
         put!("assistant_max_record_s", self.assistant_max_record_s);
@@ -352,6 +391,10 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         let n = parse_u64(key, v)?;
         u16::try_from(n).map_err(|_| format!("{key}: value out of u16 range"))
     }
+    fn parse_u8(key: &str, v: &str) -> Result<u8, String> {
+        let n = parse_u64(key, v)?;
+        u8::try_from(n).map_err(|_| format!("{key}: value out of u8 range"))
+    }
     fn parse_usize(key: &str, v: &str) -> Result<usize, String> {
         let n = parse_u64(key, v)?;
         usize::try_from(n).map_err(|_| format!("{key}: value out of usize range"))
@@ -418,6 +461,15 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         "assistant_llm_model" => cfg.assistant_llm_model = v.to_string(),
         "assistant_tts_url" => cfg.assistant_tts_url = v.to_string(),
         "assistant_tts_model" => cfg.assistant_tts_model = v.to_string(),
+        "assistant_latitude" => cfg.assistant_latitude = parse_f64(key, v)?,
+        "assistant_longitude" => cfg.assistant_longitude = parse_f64(key, v)?,
+        "assistant_weather_url" => cfg.assistant_weather_url = v.to_string(),
+        "assistant_weather_geocode_url" => cfg.assistant_weather_geocode_url = v.to_string(),
+        "assistant_weather_timeout_s" => cfg.assistant_weather_timeout_s = parse_u64(key, v)?,
+        "assistant_weather_refresh_min" => cfg.assistant_weather_refresh_min = parse_u64(key, v)?,
+        "assistant_weather_forecast_days" => {
+            cfg.assistant_weather_forecast_days = parse_u8(key, v)?
+        }
         "assistant_mic_source" => cfg.assistant_mic_source = v.to_string(),
         "assistant_sink" => cfg.assistant_sink = v.to_string(),
         "assistant_max_record_s" => cfg.assistant_max_record_s = parse_u64(key, v)?,
@@ -572,6 +624,31 @@ impl Config {
                 "ASSISTANT_STT_LANGUAGE / STT_MODEL / LLM_URL / LLM_MODEL / TTS_MODEL \
                  must not be empty"
                     .into(),
+            ));
+        }
+        if self.assistant_weather_url.trim().is_empty()
+            || self.assistant_weather_geocode_url.trim().is_empty()
+        {
+            return Err(CapError::Config(
+                "assistant_weather_url / geocode_url must not be empty".into(),
+            ));
+        }
+        if !(-90.0..=90.0).contains(&self.assistant_latitude) {
+            return Err(CapError::Config("assistant_latitude out of -90..90".into()));
+        }
+        if !(-180.0..=180.0).contains(&self.assistant_longitude) {
+            return Err(CapError::Config(
+                "assistant_longitude out of -180..180".into(),
+            ));
+        }
+        if self.assistant_weather_forecast_days > 16 {
+            return Err(CapError::Config(
+                "assistant_weather_forecast_days out of 0..16".into(),
+            ));
+        }
+        if self.assistant_weather_refresh_min > 1440 {
+            return Err(CapError::Config(
+                "assistant_weather_refresh_min out of 0..1440".into(),
             ));
         }
         if self.assistant_max_record_s == 0 || self.assistant_max_record_s > 600 {
@@ -730,6 +807,19 @@ mod tests {
         assert_eq!(cfg.assistant_stt_language, "en");
         assert_eq!(cfg.assistant_stt_model, "nova-3");
         assert_eq!(cfg.assistant_tts_model, "flux-hannah-en");
+        assert_eq!(cfg.assistant_latitude, 0.0);
+        assert_eq!(cfg.assistant_longitude, 0.0);
+        assert_eq!(cfg.assistant_weather_timeout_s, 10);
+        assert_eq!(cfg.assistant_weather_refresh_min, 15);
+        assert_eq!(cfg.assistant_weather_forecast_days, 16);
+        assert_eq!(
+            cfg.assistant_weather_url,
+            "https://api.open-meteo.com/v1/forecast"
+        );
+        assert_eq!(
+            cfg.assistant_weather_geocode_url,
+            "https://geocoding-api.open-meteo.com/v1/search"
+        );
         assert_eq!(cfg.assistant_silence_ms, 2500);
         assert_eq!(cfg.assistant_min_listen_ms, 1500);
         assert!(cfg.assistant_followup);
@@ -805,6 +895,31 @@ mod tests {
         assert!(cfg.validate().is_err());
         apply_key(&mut cfg, "assistant_wakeword_vad_rms", "700", "test").unwrap();
         cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn weather_keys_are_parsed_and_bounded() {
+        let mut cfg = Config::default();
+        apply_key(&mut cfg, "assistant_latitude", "50.45", "test").unwrap();
+        apply_key(&mut cfg, "assistant_longitude", "30.52", "test").unwrap();
+        apply_key(&mut cfg, "assistant_weather_timeout_s", "20", "test").unwrap();
+        apply_key(&mut cfg, "assistant_weather_refresh_min", "30", "test").unwrap();
+        apply_key(&mut cfg, "assistant_weather_forecast_days", "7", "test").unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.assistant_latitude, 50.45);
+        assert_eq!(cfg.assistant_longitude, 30.52);
+        assert_eq!(cfg.assistant_weather_timeout_s, 20);
+        assert_eq!(cfg.assistant_weather_refresh_min, 30);
+        assert_eq!(cfg.assistant_weather_forecast_days, 7);
+
+        apply_key(&mut cfg, "assistant_weather_forecast_days", "17", "test").unwrap();
+        assert!(cfg.validate().is_err());
+        apply_key(&mut cfg, "assistant_weather_forecast_days", "7", "test").unwrap();
+        apply_key(&mut cfg, "assistant_latitude", "91", "test").unwrap();
+        assert!(cfg.validate().is_err());
+        apply_key(&mut cfg, "assistant_latitude", "50.45", "test").unwrap();
+        apply_key(&mut cfg, "assistant_weather_refresh_min", "1441", "test").unwrap();
+        assert!(cfg.validate().is_err());
     }
 
     #[test]

@@ -95,15 +95,36 @@ impl History {
         out
     }
 
-    /// Payload for a live turn. The current question must be appended here:
-    /// `add_exchange` only runs *after* the model answered, so relying on the
-    /// stored dialog alone makes the model answer the previous question.
+    /// Payload for a live intent turn. The current question must be included
+    /// here: `add_exchange` only runs *after* the model answered, so relying on
+    /// the stored dialog alone makes the model answer the previous question.
+    ///
+    /// Previous answers are passed as plain context inside one user message.
+    /// Putting them in the `assistant` role teaches the model to continue in
+    /// prose instead of returning the JSON envelope required by the intent
+    /// prompt.
     pub fn messages_with_current(&self, system: &str, current: &str) -> Vec<Message> {
-        let mut out = self.messages(system);
-        if !current.trim().is_empty() {
-            out.push(Message::user(current));
+        let mut context = String::new();
+        if !self.entries.is_empty() {
+            context.push_str(
+                "Previous dialogue (context only; these are spoken answers, not output examples):\n",
+            );
+            for entry in &self.entries {
+                let speaker = if entry.role == "assistant" {
+                    "Assistant"
+                } else {
+                    "User"
+                };
+                context.push_str(speaker);
+                context.push_str(": ");
+                context.push_str(&entry.content);
+                context.push('\n');
+            }
         }
-        out
+        context.push_str("Current request: ");
+        context.push_str(current);
+        context.push_str("\nReply with one JSON envelope only.");
+        vec![Message::system(system), Message::user(context)]
     }
 
     pub fn pairs(&self) -> usize {
@@ -131,18 +152,33 @@ mod tests {
     }
 
     #[test]
-    fn live_turn_appends_the_current_question() {
+    fn live_turn_keeps_history_as_context_only() {
         let mut h = History::new(8, 15);
         h.add_exchange("old question", "old answer");
         let messages = h.messages_with_current("system", "new question");
-        assert_eq!(messages.len(), 4);
+        assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].role, "system");
-        assert_eq!(messages[1].content, "old question");
-        assert_eq!(messages[2].content, "old answer");
-        assert_eq!(messages[3].role, "user");
-        assert_eq!(messages[3].content, "new question");
+        assert_eq!(messages[0].content, "system");
+        assert_eq!(messages[1].role, "user");
+        let user = &messages[1].content;
+        assert!(user.contains("User: old question"));
+        assert!(user.contains("Assistant: old answer"));
+        assert!(user.contains("Current request: new question"));
+        assert!(user.ends_with("Reply with one JSON envelope only."));
         // History is unchanged until the exchange completes.
         assert_eq!(h.pairs(), 1);
+    }
+
+    #[test]
+    fn live_turn_without_history_has_only_current_request() {
+        let h = History::new(8, 15);
+        let messages = h.messages_with_current("system", "new question");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].role, "user");
+        assert_eq!(
+            messages[1].content,
+            "Current request: new question\nReply with one JSON envelope only."
+        );
     }
 
     #[test]

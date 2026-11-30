@@ -40,6 +40,9 @@ shairplay = "0.13"
 # Wake word inference. Pure Rust: no cpal/ALSA and no ONNX Runtime/OpenSSL,
 # so the aarch64-unknown-linux-gnu.2.33 cross-build stays intact.
 tract-onnx = "0.23"
+# Assistant time/date facts and IANA time zones from the model. Pure Rust.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 
 [profile.release]
 opt-level = 3

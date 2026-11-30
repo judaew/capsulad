@@ -70,7 +70,73 @@ The request text is passed to an OpenAI-compatible LLM endpoint through
 - both values can be changed in the config;
 - thinking mode is explicitly disabled for speed.
 
-### 1.5. Response playback
+The first call returns one compact JSON envelope:
+
+```json
+{"intent":"get_weather","slots":{"days_ahead":1},"reply":"Tomorrow will be sunny."}
+```
+
+The model chooses an intent from a short English-only list, fills its slots and
+writes the spoken reply. It does not receive provider tool schemas. Intent
+metadata is language-neutral; the reply language is owned only by
+`assistant_prompt.txt`. Mapping "tomorrow" to `days_ahead=1` is slot extraction,
+not reasoning, so thinking stays disabled.
+
+| Intent             | Slots                         | Action                                      |
+|--------------------|-------------------------------|---------------------------------------------|
+| `get_weather`      | `location?`, `days_ahead?`    | Read cache or forecast, end the session     |
+| `get_current_time` | `timezone?`                   | Read local time or named IANA time zone     |
+| `get_current_date` | `timezone?`                   | Read local date or named IANA time zone     |
+| `set_volume`       | `level` (0..100)              | Set absolute volume                         |
+| `adjust_volume`    | `delta` (-100..100)           | Change volume relative to current level     |
+| `mute`             | none                          | Remember level and set volume to zero       |
+| `unmute`           | none                          | Restore remembered level                    |
+| `play`             | none                          | Start or resume playback                    |
+| `pause`            | none                          | Pause playback                              |
+| `next_track`       | none                          | Skip forward                                |
+| `previous_track`   | none                          | Skip back                                   |
+| `chat`             | none                          | Put the complete answer in `reply`, keep follow-up |
+| `acknowledge`      | none                          | Put the complete answer in `reply`, end the session |
+
+`acknowledge` covers short social closers: thanks, praise, confirmation,
+farewell or an explicit stop. It answers once and ends the session, so the
+microphone and LED are not re-armed. Weather answers and device commands also
+end the session.
+
+The reply is always written by the model, never assembled from templates by
+capsulad. Facts already in the prompt context need only this first call: local
+date and time, and cached home weather for today, tomorrow and the day after
+tomorrow. For a named city, an explicit time zone, a forecast day outside that
+cached window, or an empty cache, the local tool runs first and a short second
+LLM call turns its result into a spoken sentence.
+
+### 1.5. Intents and tools
+
+Weather uses the Open-Meteo Forecast API and needs no key. Home coordinates come
+from `assistant_latitude` and `assistant_longitude`. When the model supplies no
+`location`, this home location is used. When it supplies a city name, the
+geocoding endpoint resolves it and the forecast is fetched synchronously.
+
+`days_ahead` is an integer from `0` to `16`; zero means today and the model maps
+"tomorrow" to one and "the day after tomorrow" to two.
+`assistant_weather_forecast_days` caps the cached horizon and is limited to
+Open-Meteo's maximum of sixteen days.
+
+The home forecast is refreshed in the background every
+`assistant_weather_refresh_min` minutes. A value of `0` disables the cache, and
+the forecast is then fetched on demand.
+
+Time and date use the device local clock by default. For a request such as "what
+time is it in New York", the model supplies an IANA time zone name in the
+`timezone` slot and capsulad resolves it with `chrono-tz`.
+
+Device commands are sent to the orchestrator and acknowledged before TTS starts.
+They reuse the same `media_cmd`, `apply_volume`, LED and sound paths as gestures.
+Volume updates also update the current level so a later rotate starts from the
+new value. An explicit play, pause or track command sets an override so session
+cleanup does not restore the state captured at activation.
+
+### 1.6. Response playback
 
 During playback:
 
@@ -80,7 +146,7 @@ During playback:
 3. The resulting MP3 audio is played through `awsm_sink` with PCM gain matching
    `sys_volume`.
 
-### 1.6. Follow-up
+### 1.7. Follow-up
 
 After an answer, the assistant can accept another request without another
 trigger.
@@ -88,7 +154,7 @@ trigger.
 To do so, it plays the same acknowledgement signal and starts a new audio
 capture cycle.
 
-### 1.7. Session end
+### 1.8. Session end
 
 When the session ends, the daemon:
 
@@ -99,6 +165,10 @@ When the session ends, the daemon:
    assistant was activated.
 5. Restores local playback through MusicLane if the queue was playing before
    activation.
+
+Steps 4 and 5 are skipped when the user explicitly changed playback with a voice
+command during the session. The explicit command wins over the captured
+baseline.
 
 ## 2. Keys and files
 
@@ -171,6 +241,11 @@ the recommended mode is 0644.
 The requirement to answer without numbers comes from a limitation of speech
 synthesis: Deepgram Flux does not normalise numbers and dates.
 
+The response language comes from this file only. `assistant_stt_language`
+controls recognition and does not change answers. For Russian, write the prompt
+in Russian, set `assistant_stt_language=ru` (or `multi`) and choose a Russian
+`assistant_tts_model`.
+
 ## 4. Configuration
 
 Assistant parameters are stored in `/data/capsula/config/capsulad.conf`. They
@@ -191,6 +266,13 @@ installed as `/data/capsula/config/capsulad-example.conf`.
 | `assistant_llm_model`         | `deepseek-flash`                    | Model without thinking                            |
 | `assistant_tts_url`           | `https://api.deepgram.com/v2/speak` | TTS endpoint                                       |
 | `assistant_tts_model`         | `flux-hannah-en`                    | English Hannah voice (Flux)                        |
+| `assistant_latitude`          | `0`                                 | Home weather latitude; `0` with longitude `0` disables home cache |
+| `assistant_longitude`         | `0`                                 | Home weather longitude                             |
+| `assistant_weather_url`       | `https://api.open-meteo.com/v1/forecast` | Forecast endpoint, no API key                |
+| `assistant_weather_geocode_url` | `https://geocoding-api.open-meteo.com/v1/search` | City lookup endpoint                 |
+| `assistant_weather_timeout_s` | `10`                                | HTTP timeout for forecast and geocoding            |
+| `assistant_weather_refresh_min` | `15`                               | Background home cache refresh; `0` disables        |
+| `assistant_weather_forecast_days` | `16`                            | Forecast horizon to cache (`0..16`)                |
 | `assistant_mic_source`        | `speex`                             | Pulse source with AEC                              |
 | `assistant_sink`              | `awsm_sink`                         | Response sink                                      |
 | `assistant_max_record_s`      | `120`                               | Hard cap on recording (1..600)                     |
@@ -286,9 +368,11 @@ variables.
 History is kept only in process memory: the last 8 `user/assistant` pairs. It
 is cleared after 15 minutes of inactivity. History is never written to disk.
 
-The current question is added to messages before the LLM call, and the
+The current question is added to the intent call before the LLM call, and the
 `user/assistant` pair is added to history only after a successful response.
-This prevents the model from answering a previous question.
+This prevents the model from answering a previous question. Previous answers
+are passed as plain context in one user message, not as `assistant` messages:
+the model must always copy the JSON envelope format, not the spoken replies.
 
 ### 6.2. Follow-up
 
@@ -306,7 +390,10 @@ The follow-up result depends on how processing goes:
   ends without an error;
 - The first trigger ended in silence: `listening_error` is played.
 
-`assistant_followup=0` in the config disables repeated listening.
+`assistant_followup=0` in the config disables repeated listening. A turn that
+selected `get_weather` or `acknowledge`, or executed a device command (volume,
+mute, playback), also ends the session after its spoken answer, so the assistant
+LED is released.
 
 ## 7. LED, sound, and cancellation
 
@@ -323,7 +410,9 @@ The follow-up result depends on how processing goes:
 - `listening_error` is a one-shot effect for non-cancelled errors.
 
 All effects use `LedOwner::Assistant` at priority 2: above Volume and Gesture,
-but below Bluetooth events and PairingIntro.
+but below Bluetooth events and PairingIntro. A volume frame requested during an
+assistant answer is deferred until the assistant releases the LEDs; the deferred
+frame gets the same `volume_led_off_ms` timer as an immediate one.
 
 ### 7.2. Cancellation
 
