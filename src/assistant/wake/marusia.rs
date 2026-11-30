@@ -462,7 +462,7 @@ impl MarusiaDetector {
             return Ok(false);
         }
 
-        // Quiet chunks carry no wake word. Reset to the factory silence state
+        // Quiet chunks carry no wake word. Reset to the initial silence state
         // instead of running the model on room noise: this both saves CPU and
         // stops noise from accumulating into a false trigger. A normal spoken
         // "Маруся" stays well above this RMS gate.
@@ -630,6 +630,26 @@ mod tests {
         assert_eq!(filters[0].len(), NFFT / 2 + 1);
         assert!(filters[0][0] <= 1.0);
         assert!(filters[MEL_BINS - 1].iter().all(|v| *v >= 0.0 && *v <= 1.0));
+    }
+
+    #[test]
+    fn marusia_wakeword_model_loads_and_runs() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/device-data/wakeword");
+        let model = dir.join("kws.onnx");
+        let state = dir.join("kws_state.npz");
+        if !model.exists() || !state.exists() {
+            eprintln!("wakeword fixture missing; skipping (run `just model-pull`)");
+            return;
+        }
+        let mut detector =
+            MarusiaDetector::load_from_paths(&model, &state, 0.93, 1, 0.0, Duration::ZERO)
+                .expect("load converted Marusia model");
+        let silence = vec![0.0f32; CHUNK_SAMPLES];
+        let detected = detector
+            .detect_chunk(&silence)
+            .expect("run converted Marusia model");
+        assert!(!detected, "silence must not trigger the wake word");
+        assert!(detector.last_score() < 0.93);
     }
 
     #[test]

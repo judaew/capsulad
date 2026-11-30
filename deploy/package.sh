@@ -42,6 +42,7 @@ package_src() {
         --exclude='tests/fixtures/device-data' \
         --transform "s,^,capsulad-$VERSION/," \
         Cargo.toml Cargo.lock rust-toolchain.toml \
+        Justfile flake.nix flake.lock \
         src tests deploy docs \
         *.md LICENSE
 
@@ -83,7 +84,7 @@ package_release() {
         done
     fi
     [ -n "$RELEASE_DIR" ] && [ -d "$RELEASE_DIR" ] || fail \
-        "no cross-compiled release dir; run 'cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.33' or pass the path"
+        "no cross-compiled release dir; run 'cargo-zigbuild build --release --target aarch64-unknown-linux-gnu.2.33' or pass the path"
 
     for b in $BINARIES; do
         [ -f "$RELEASE_DIR/$b" ] || fail "missing $RELEASE_DIR/$b"

@@ -16,7 +16,7 @@ if [ $# -gt 1 ]; then
     echo "usage: $0 [adb-serial]" >&2
     exit 2
 fi
-if [ $# -eq 1 ]; then
+if [ $# -eq 1 ] && [ -n "$1" ]; then
     ADB="adb -s $1"
 else
     ADB=adb

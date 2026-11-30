@@ -19,6 +19,7 @@
           zig
           android-tools
           git
+          just
         ];
 
         shellHook = ''

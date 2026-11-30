@@ -67,10 +67,13 @@ so rustup selects the same toolchain on every host.
 
 ```sh
 nix develop # optional
-cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.33
+just release   # cargo-zigbuild build --release --target aarch64-unknown-linux-gnu.2.33
+just package   # dist/capsulad-<version>-aarch64-release.tar.gz
 # cargo-zigbuild 0.24 places binaries without a glibc suffix:
-./deploy/push-adb.sh target/aarch64-unknown-linux-gnu/release
+just push      # ./deploy/push-adb.sh target/aarch64-unknown-linux-gnu/release
 ```
+
+`just deploy` combines the release build, packaging, and push.
 
 `push-adb.sh` creates staging in `/tmp/capsula-install`, first clears the
 directory on the device (otherwise `adb push DIR EXISTING_DIR` creates a

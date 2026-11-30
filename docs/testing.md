@@ -25,6 +25,10 @@ cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
 ```
 
+The same checks are wrapped in the `Justfile`: `just check`, `just test`,
+`just release`, `just package`, and so on. Run `just --list` for the full set
+inside the Nix dev shell.
+
 Unit tests live in the same modules as the code (`#[cfg(test)]`), so they
 check internal invariants not reachable through the public API. Integration
 tests are separate binaries in `tests/` that use the crate's public API.
@@ -74,10 +78,19 @@ through `TouchPipeline`. Long press is separately checked with silence after
 
 Stock fixtures used by tests live in `tests/fixtures/device-data/`; this
 directory is not stored in the repo. It can be refreshed from a connected
-speaker with `./deploy/pull-fixtures.sh [adb-serial]`. The synthetic
-`generated.*` and `als*/` fixtures are stored in the repo and are not changed
-by this script. `deploy/package.sh src` excludes `device-data/` from the
-public source archive.
+speaker with `just fixtures [adb-serial]` (`./deploy/pull-fixtures.sh`). The
+synthetic `generated.*` and `als*/` fixtures are stored in the repo and are not
+changed by this script. `deploy/package.sh src` excludes `device-data/` from
+the public source archive.
+
+The converted Marusia wake-word model is a separate device fixture. It is
+produced once by `deploy/prepare-marusia-wakeword.sh` from the vendor
+`model.bin`; the Justfile only copies the already-generated files for tests.
+`just model-pull` copies `kws.onnx` and `kws_state.npz` from the speaker into
+`tests/fixtures/device-data/wakeword/` (gitignored). `just model-test` fails
+when those files are missing and otherwise loads the model through the real
+tract backend and runs one silent chunk. Plain `just test` skips the
+wake-word check when the fixture is absent, like the other device fixtures.
 
 ### 1.3. Skip policy
 
@@ -101,13 +114,16 @@ first cargo invocation, so no manual `rustup target add` is needed.
 The target build is verified separately:
 
 ```sh
-cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.33
-./deploy/package.sh release
+just release
+just package
 ```
 
+The underlying commands are `cargo-zigbuild build --release --target
+aarch64-unknown-linux-gnu.2.33` and `./deploy/package.sh release`.
 `package.sh release` checks that all binaries from the manifest and the
 `deploy/` files are in the archive; the release directory path can also be
-passed as an argument.
+passed as an argument. `just deploy` builds, packages, and pushes the archive
+to the connected speaker in one step.
 
 ## 3. Device verification
 

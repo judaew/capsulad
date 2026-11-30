@@ -39,7 +39,9 @@ ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 shairplay = "0.13"
 # Wake word inference. Pure Rust: no cpal/ALSA and no ONNX Runtime/OpenSSL,
 # so the aarch64-unknown-linux-gnu.2.33 cross-build stays intact.
-tract-onnx = "0.23"
+# The factory converter emits only standard ONNX ops; the `transformers`
+# feature (Attention/SDPA/GroupQueryAttention) is not needed and pulls rayon.
+tract-onnx = { version = "0.23", default-features = false }
 # Assistant time/date facts and IANA time zones from the model. Pure Rust.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
@@ -50,3 +52,10 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+# Iteration profile: same optimisation level, but no whole-program LTO and
+# parallel codegen. The shipped artifact stays on `release`.
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16

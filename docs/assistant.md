@@ -567,6 +567,15 @@ assistant_wakeword_min_hits=1
 `assistant_wakeword_cooldown_ms` limits repeated triggers. Missing or invalid
 model files disable only the wake word trigger.
 
-The factory model is proprietary vendor data. This project does not bundle or
-download model files; the operator supplies them and is responsible for their
+`kws.onnx` and `kws_state.npz` are generated once by
+`deploy/prepare-marusia-wakeword.sh`; they are not stock vendor files. For host
+tests, `just model-pull` copies the already-generated files from the speaker's
+`/data/capsula/wakeword` into the gitignored
+`tests/fixtures/device-data/wakeword/`. `just model-test` then fails if the
+files are missing and otherwise loads the model through the real tract backend
+and runs one silent chunk.
+
+The source `model.bin` is proprietary vendor data. `kws.onnx` and
+`kws_state.npz` are derived from it. This project does not bundle or download
+either form; the operator supplies the source model and is responsible for the
 license.
