@@ -1,5 +1,16 @@
 # Agents
 
+## Task runner
+
+- Check the `Justfile` first before running any build, test, format, lint,
+  package, deploy or cleanup command.
+- Prefer the matching `just` recipe over the underlying tool command, for
+  example `just test` instead of `cargo test --all-targets`.
+- Run `just --list` to see the available recipes and use the `default` recipe
+  when unsure.
+- If no recipe covers the task, run the command directly and mention the gap.
+  Do not invent recipe names.
+
 ## Documentation Style
 
 - Prefer simple wording over unnecessarily complex or verbose explanations.
