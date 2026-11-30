@@ -117,7 +117,7 @@ The daemon code is split into modules by function:
 - config: loading and validation of configuration;
 - led and anim: LED control and animation playback;
 - touch: touch input processing and gesture recognition;
-- audio and player: audio processing and playback of sounds and music;
+- audio and player: audio processing, playback of sounds and music, and internet radio (Jazz Groove, Venice Classic Radio);
 - bluetooth: Bluetooth interaction through BlueZ;
 - assistant: voice request handling and dialogue management;
 - daemon: subsystem coordination, event handling, and action execution;

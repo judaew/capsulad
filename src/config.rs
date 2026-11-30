@@ -114,6 +114,12 @@ pub struct Config {
     pub assistant_weather_refresh_min: u64,
     /// Forecast days to cache (0..16); Open-Meteo's hard limit is 16.
     pub assistant_weather_forecast_days: u8,
+    /// Free streams for the supported voice channels.
+    pub radio_jazz_mix1_url: String,
+    pub radio_jazz_mix2_url: String,
+    pub radio_jazz_dreams_url: String,
+    /// Venice Classic Radio (VCR Auditorium) free stream.
+    pub radio_venice_url: String,
     /// AEC/beamformed Pulse source used for STT (`speex` on the device).
     pub assistant_mic_source: String,
     /// Fixed-volume sink for the spoken answer (same one UI sounds use).
@@ -213,6 +219,13 @@ impl Default for Config {
             assistant_weather_timeout_s: 10,
             assistant_weather_refresh_min: 15,
             assistant_weather_forecast_days: 16,
+            radio_jazz_mix1_url:
+                "https://streams.radiomast.io/f0ac4bf3-bbe5-4edb-b828-193e0fdc4f2f".into(),
+            radio_jazz_mix2_url:
+                "https://streams.radiomast.io/8a384ff3-6fd1-4e5d-b47d-0cbefeffe8d7".into(),
+            radio_jazz_dreams_url:
+                "https://streams.radiomast.io/023112c3-d0cc-4741-a54c-17db2098c54c".into(),
+            radio_venice_url: "https://de2.streamingpulse.com/stream/vcr".into(),
             assistant_mic_source: "speex".into(),
             assistant_sink: "awsm_sink".into(),
             assistant_max_record_s: 120,
@@ -312,6 +325,10 @@ impl fmt::Display for Config {
             "assistant_weather_forecast_days",
             self.assistant_weather_forecast_days
         );
+        put!("radio_jazz_mix1_url", &self.radio_jazz_mix1_url);
+        put!("radio_jazz_mix2_url", &self.radio_jazz_mix2_url);
+        put!("radio_jazz_dreams_url", &self.radio_jazz_dreams_url);
+        put!("radio_venice_url", &self.radio_venice_url);
         put!("assistant_mic_source", &self.assistant_mic_source);
         put!("assistant_sink", &self.assistant_sink);
         put!("assistant_max_record_s", self.assistant_max_record_s);
@@ -470,6 +487,10 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
         "assistant_weather_forecast_days" => {
             cfg.assistant_weather_forecast_days = parse_u8(key, v)?
         }
+        "radio_jazz_mix1_url" => cfg.radio_jazz_mix1_url = v.to_string(),
+        "radio_jazz_mix2_url" => cfg.radio_jazz_mix2_url = v.to_string(),
+        "radio_jazz_dreams_url" => cfg.radio_jazz_dreams_url = v.to_string(),
+        "radio_venice_url" => cfg.radio_venice_url = v.to_string(),
         "assistant_mic_source" => cfg.assistant_mic_source = v.to_string(),
         "assistant_sink" => cfg.assistant_sink = v.to_string(),
         "assistant_max_record_s" => cfg.assistant_max_record_s = parse_u64(key, v)?,
@@ -632,6 +653,16 @@ impl Config {
             return Err(CapError::Config(
                 "assistant_weather_url / geocode_url must not be empty".into(),
             ));
+        }
+        for (name, url) in [
+            ("radio_jazz_mix1_url", &self.radio_jazz_mix1_url),
+            ("radio_jazz_mix2_url", &self.radio_jazz_mix2_url),
+            ("radio_jazz_dreams_url", &self.radio_jazz_dreams_url),
+            ("radio_venice_url", &self.radio_venice_url),
+        ] {
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err(CapError::Config(format!("{name} must be an http(s) URL")));
+            }
         }
         if !(-90.0..=90.0).contains(&self.assistant_latitude) {
             return Err(CapError::Config("assistant_latitude out of -90..90".into()));
@@ -820,6 +851,22 @@ mod tests {
             cfg.assistant_weather_geocode_url,
             "https://geocoding-api.open-meteo.com/v1/search"
         );
+        assert!(
+            cfg.radio_jazz_mix1_url
+                .starts_with("https://streams.radiomast.io/")
+        );
+        assert!(
+            cfg.radio_jazz_mix2_url
+                .starts_with("https://streams.radiomast.io/")
+        );
+        assert!(
+            cfg.radio_jazz_dreams_url
+                .starts_with("https://streams.radiomast.io/")
+        );
+        assert_eq!(
+            cfg.radio_venice_url,
+            "https://de2.streamingpulse.com/stream/vcr"
+        );
         assert_eq!(cfg.assistant_silence_ms, 2500);
         assert_eq!(cfg.assistant_min_listen_ms, 1500);
         assert!(cfg.assistant_followup);
@@ -919,6 +966,39 @@ mod tests {
         assert!(cfg.validate().is_err());
         apply_key(&mut cfg, "assistant_latitude", "50.45", "test").unwrap();
         apply_key(&mut cfg, "assistant_weather_refresh_min", "1441", "test").unwrap();
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn radio_keys_are_parsed_and_validated() {
+        let mut cfg = Config::default();
+        apply_key(
+            &mut cfg,
+            "radio_jazz_mix1_url",
+            "https://example.test/mix1",
+            "test",
+        )
+        .unwrap();
+        apply_key(
+            &mut cfg,
+            "radio_jazz_dreams_url",
+            "https://example.test/dreams",
+            "test",
+        )
+        .unwrap();
+        apply_key(
+            &mut cfg,
+            "radio_venice_url",
+            "https://example.test/venice",
+            "test",
+        )
+        .unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.radio_jazz_mix1_url, "https://example.test/mix1");
+        assert_eq!(cfg.radio_jazz_dreams_url, "https://example.test/dreams");
+        assert_eq!(cfg.radio_venice_url, "https://example.test/venice");
+
+        apply_key(&mut cfg, "radio_jazz_mix2_url", "not-a-url", "test").unwrap();
         assert!(cfg.validate().is_err());
     }
 

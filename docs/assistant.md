@@ -101,6 +101,7 @@ not reasoning, so thinking stays disabled.
 | `pause`            | none                          | Pause playback                              |
 | `next_track`       | none                          | Skip forward                                |
 | `previous_track`   | none                          | Skip back                                   |
+| `play_radio`       | `channel?` (`mix1`/`mix2`/`dreams`/`venice`) | Start internet radio, end the session |
 | `chat`             | none                          | Put the complete answer in `reply`, keep follow-up |
 | `acknowledge`      | none                          | Put the complete answer in `reply`, end the session |
 
@@ -141,6 +142,21 @@ They reuse the same `media_cmd`, `apply_volume`, LED and sound paths as gestures
 Volume updates also update the current level so a later rotate starts from the
 new value. An explicit play, pause or track command sets an override so session
 cleanup does not restore the state captured at activation.
+
+`play_radio` starts a Jazz Groove stream in the radio lane. `mix1` is the
+default when no channel is named. The model maps "два", "2" and "mix two" to
+`mix2`, and "для сну" or "for sleep" to `dreams`; the same aliases are
+normalized locally so ASR spelling variants select the right channel. Radio
+takes over the speaker: it stops the local music queue and pauses a connected
+phone. An explicit play, pause or track command stops radio instead. Stream
+URLs are configurable, and the worker reconnects automatically after a network
+drop.
+
+`venice` selects Venice Classic Radio (VCR Auditorium): Italian classical music
+from Venice, without ads. Phrases such as "класична музика Венеція", "радіо
+Венеція", "італійська класика" and "Italy classical" map to this channel. The
+second station stream (VCR Classica+) is available by overriding
+`radio_venice_url` in the config.
 
 ### 1.6. Response playback
 
@@ -279,6 +295,10 @@ installed as `/data/capsula/config/capsulad-example.conf`.
 | `assistant_weather_timeout_s` | `10`                                | HTTP timeout for forecast and geocoding            |
 | `assistant_weather_refresh_min` | `15`                               | Background home cache refresh; `0` disables        |
 | `assistant_weather_forecast_days` | `16`                            | Forecast horizon to cache (`0..16`)                |
+| `radio_jazz_mix1_url`         | Jazz Groove Mix 1 free stream       | Default radio channel URL                          |
+| `radio_jazz_mix2_url`         | Jazz Groove Mix 2 free stream       | Second radio channel URL                           |
+| `radio_jazz_dreams_url`       | Jazz Groove Dreams free stream      | Sleep radio channel URL                            |
+| `radio_venice_url`            | Venice Classic Radio (VCR Auditorium) | Italian classical channel URL                   |
 | `assistant_mic_source`        | `speex`                             | Pulse source with AEC                              |
 | `assistant_sink`              | `awsm_sink`                         | Response sink                                      |
 | `assistant_max_record_s`      | `120`                               | Hard cap on recording (1..600)                     |

@@ -8,6 +8,7 @@
 use serde_json::Value;
 
 use crate::error::{CapError, CapResult};
+use crate::player::RadioChannel;
 
 /// Open-Meteo's hard limit for `forecast_days`.
 pub const MAX_FORECAST_DAYS: u8 = 16;
@@ -28,6 +29,7 @@ play: Start or resume playback. No slots.
 pause: Pause playback. No slots.
 next_track: Skip to the next track. No slots.
 previous_track: Go back to the previous track. No slots.
+play_radio: Start internet radio. Slot: channel, one of mix1, mix2, dreams, venice. Use mix1 when no channel is named. Map \"mix two\", \"two\", \"2\", \"два\", \"микс два\" to mix2. Map \"for sleep\", \"для сну\", \"для сна\", \"dreams\" to dreams. Map \"venice\", \"Венеція\", \"Venice Classic Radio\", \"італійська класика\", \"класична музика Венеція\", \"Italy classical\" to venice. Treat \"включи радио джаз\", \"включи радио джаз два\", \"радио джаз микс два\", \"включи радио джаз для сну\", \"включи класичну музику Венеція\", \"радіо Венеція\", \"італійська класика\" as this intent.
 chat: Answer any other request. No slots; put the complete spoken answer in reply.
 acknowledge: Acknowledge a short social phrase such as thanks, praise, confirmation, farewell or an explicit stop. No slots; put the complete spoken answer in reply. Ends the session: do not ask another question, offer further help, or invite a follow-up.
 Rules: reply must be one short spoken sentence in the language of the main system prompt. Write numbers, dates and units as words, never digits. Do not use markup or quotation marks. Previous answers in the conversation are spoken text, not examples of this output format. Always return a JSON envelope, including follow-up requests.";
@@ -43,6 +45,7 @@ pub enum AssistantAction {
     Pause,
     NextTrack,
     PreviousTrack,
+    PlayRadio { channel: RadioChannel },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +72,9 @@ pub enum Intent {
     Pause,
     NextTrack,
     PreviousTrack,
+    PlayRadio {
+        channel: RadioChannel,
+    },
     Chat {
         reply: String,
     },
@@ -98,6 +104,7 @@ impl Intent {
             Intent::Pause => Some(AssistantAction::Pause),
             Intent::NextTrack => Some(AssistantAction::NextTrack),
             Intent::PreviousTrack => Some(AssistantAction::PreviousTrack),
+            Intent::PlayRadio { channel } => Some(AssistantAction::PlayRadio { channel: *channel }),
             _ => None,
         }
     }
@@ -233,6 +240,15 @@ pub fn parse(text: &str) -> CapResult<Envelope> {
         "pause" => Intent::Pause,
         "next_track" => Intent::NextTrack,
         "previous_track" => Intent::PreviousTrack,
+        "play_radio" => {
+            let channel = match optional_string(&slots, "channel") {
+                None => RadioChannel::Mix1,
+                Some(raw) => RadioChannel::parse(&raw).ok_or_else(|| {
+                    CapError::Other(format!("intent slot 'channel' has no radio channel: {raw}"))
+                })?,
+            };
+            Intent::PlayRadio { channel }
+        }
         "chat" => Intent::Chat {
             reply: reply
                 .clone()
@@ -301,6 +317,51 @@ mod tests {
                 .action(),
             Some(AssistantAction::PreviousTrack)
         );
+    }
+
+    #[test]
+    fn parses_radio_channels_and_spoken_aliases() {
+        let envelope =
+            parse(r#"{"intent":"play_radio","slots":{},"reply":"Вмикаю джаз."}"#).unwrap();
+        assert_eq!(
+            envelope.intent,
+            Intent::PlayRadio {
+                channel: RadioChannel::Mix1
+            }
+        );
+        assert_eq!(
+            envelope.intent.action(),
+            Some(AssistantAction::PlayRadio {
+                channel: RadioChannel::Mix1
+            })
+        );
+        assert!(envelope.intent.ends_session());
+
+        for (slot, expected) in [
+            ("mix2", RadioChannel::Mix2),
+            ("2", RadioChannel::Mix2),
+            ("два", RadioChannel::Mix2),
+            ("микс два", RadioChannel::Mix2),
+            ("dreams", RadioChannel::Dreams),
+            ("для сну", RadioChannel::Dreams),
+            ("for sleep", RadioChannel::Dreams),
+            ("мікс 1", RadioChannel::Mix1),
+            ("venice", RadioChannel::Venice),
+            ("венеція", RadioChannel::Venice),
+            ("класична музика Венеція", RadioChannel::Venice),
+            ("італійська класика", RadioChannel::Venice),
+        ] {
+            let text = format!(
+                "{{\"intent\":\"play_radio\",\"slots\":{{\"channel\":\"{slot}\"}},\"reply\":\"Ok.\"}}"
+            );
+            assert_eq!(
+                parse(&text).unwrap().intent,
+                Intent::PlayRadio { channel: expected },
+                "slot: {slot}"
+            );
+        }
+
+        assert!(parse(r#"{"intent":"play_radio","slots":{"channel":"gems"}}"#).is_err());
     }
 
     #[test]

@@ -20,7 +20,7 @@ use crate::daemon::event::DaemonEvent;
 use crate::daemon::led_manager::{LedManager, LedNotify, LedOwner};
 use crate::error::{CapError, CapResult};
 use crate::player::commands::MusicCommand;
-use crate::player::{MusicLaneHandle, SoundsLaneHandle};
+use crate::player::{MusicLaneHandle, RadioCommand, RadioHandle, SoundsLaneHandle};
 use crate::touch::Gesture;
 use crate::touch::device::{TouchStreamEvent, spawn_mic_reader, spawn_touch_reader};
 use crate::touch::discovery::discover;
@@ -121,6 +121,8 @@ pub struct Orchestrator {
     led_manager: Arc<LedManager>,
     sounds: Option<SoundsLaneHandle>,
     music: Option<MusicLaneHandle>,
+    /// Internet radio worker. Idle until the assistant selects a channel.
+    radio: Option<RadioHandle>,
     volume: VolumeState,
     /// While true, rotate drives the source volume through AVRCP instead of
     /// the local PulseAudio sink.
@@ -236,6 +238,17 @@ impl Orchestrator {
             }
         };
 
+        let radio = match crate::player::radio::start(cfg.clone()) {
+            Ok(handle) => {
+                tracing::info!("radio lane: Ready");
+                Some(handle)
+            }
+            Err(e) => {
+                tracing::warn!("radio lane: Unavailable ({e})");
+                None
+            }
+        };
+
         // Assets.
         let assets = Assets::load(&cfg);
         tracing::info!(loaded = assets.anims.len(), "behavior animations loaded");
@@ -346,6 +359,7 @@ impl Orchestrator {
             led_manager,
             sounds,
             music,
+            radio,
             volume: volume_state,
             bt_connected: false,
             pairing_wait_pending: false,
@@ -579,11 +593,13 @@ impl Orchestrator {
                 if self.cancel_assistant("tap") {
                     return;
                 }
+                self.stop_radio();
                 self.media_cmd(AvrcpCommand::Pause, MusicCommand::Pause)
                     .await;
                 self.play_anim(LedOwner::Gesture, "pause_track", false, None);
             }
             Gesture::DoubleTap => {
+                self.stop_radio();
                 self.media_cmd(AvrcpCommand::Play, MusicCommand::Toggle)
                     .await;
                 self.play_anim(LedOwner::Gesture, "start_track", false, None);
@@ -604,10 +620,12 @@ impl Orchestrator {
                     // Device report 2026-11-21: right swipe = next track,
                     // left swipe = previous (was mirrored before).
                     Right => {
+                        self.stop_radio();
                         self.media_cmd(AvrcpCommand::Next, MusicCommand::Next).await;
                         self.play_anim(LedOwner::Gesture, "next_track", false, None);
                     }
                     Left => {
+                        self.stop_radio();
                         self.media_cmd(AvrcpCommand::Prev, MusicCommand::Prev).await;
                         self.play_anim(LedOwner::Gesture, "prev_track", false, None);
                     }
@@ -785,6 +803,14 @@ impl Orchestrator {
         tracing::info!(mus_volume = pct, "assistant volume command applied");
     }
 
+    /// An explicit local playback command ends internet radio so the two
+    /// sources cannot feed the default sink at the same time.
+    fn stop_radio(&self) {
+        if let Some(radio) = &self.radio {
+            radio.send(RadioCommand::Stop);
+        }
+    }
+
     /// Execute a device command selected by the assistant. Playback commands
     /// mark an override so the assistant's cleanup does not undo the user's
     /// explicit choice.
@@ -811,6 +837,7 @@ impl Orchestrator {
             AssistantAction::Play => {
                 self.assistant_playback_override
                     .store(true, Ordering::SeqCst);
+                self.stop_radio();
                 self.media_cmd(AvrcpCommand::Play, MusicCommand::Toggle)
                     .await;
                 self.play_anim(LedOwner::Gesture, "start_track", false, None);
@@ -818,6 +845,7 @@ impl Orchestrator {
             AssistantAction::Pause => {
                 self.assistant_playback_override
                     .store(true, Ordering::SeqCst);
+                self.stop_radio();
                 self.media_cmd(AvrcpCommand::Pause, MusicCommand::Pause)
                     .await;
                 self.play_anim(LedOwner::Gesture, "pause_track", false, None);
@@ -825,14 +853,32 @@ impl Orchestrator {
             AssistantAction::NextTrack => {
                 self.assistant_playback_override
                     .store(true, Ordering::SeqCst);
+                self.stop_radio();
                 self.media_cmd(AvrcpCommand::Next, MusicCommand::Next).await;
                 self.play_anim(LedOwner::Gesture, "next_track", false, None);
             }
             AssistantAction::PreviousTrack => {
                 self.assistant_playback_override
                     .store(true, Ordering::SeqCst);
+                self.stop_radio();
                 self.media_cmd(AvrcpCommand::Prev, MusicCommand::Prev).await;
                 self.play_anim(LedOwner::Gesture, "prev_track", false, None);
+            }
+            AssistantAction::PlayRadio { channel } => {
+                self.assistant_playback_override
+                    .store(true, Ordering::SeqCst);
+                // Radio takes over the speaker. Pause a connected phone and
+                // stop the local queue so nothing else feeds the sink.
+                if let Some(bt) = &self.bt_cmds {
+                    let _ = bt.try_send(BtCommand::Media(AvrcpCommand::Pause));
+                }
+                if let Some(music) = &self.music {
+                    music.send(MusicCommand::Stop);
+                }
+                if let Some(radio) = &self.radio {
+                    radio.send(RadioCommand::Play { channel });
+                }
+                self.play_anim(LedOwner::Gesture, "start_track", false, None);
             }
         }
         tracing::info!(?action, "assistant action handled");
@@ -1127,6 +1173,9 @@ impl Orchestrator {
         }
         self.assistant_duck.store(false, Ordering::SeqCst);
         self.assistant_level.store(0, Ordering::SeqCst);
+        if let Some(radio) = self.radio.take() {
+            radio.shutdown();
+        }
         if let Some(music) = self.music.take() {
             music.shutdown();
         }
