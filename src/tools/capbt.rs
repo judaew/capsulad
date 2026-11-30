@@ -6,9 +6,8 @@ use std::time::Duration;
 use clap::Parser;
 use zbus::ObjectPath;
 
-use capsulad::bluetooth::dbus::{Adapter1Proxy, Device1Proxy};
-use capsulad::bluetooth::devices::DeviceMap;
-use capsulad::config::Config;
+use crate::bluetooth::{Adapter1Proxy, Device1Proxy, DeviceMap};
+use crate::config::Config;
 
 #[derive(Parser)]
 #[command(name = "capsulad capbt", about = "Bluetooth control via BlueZ D-Bus")]
@@ -58,9 +57,9 @@ enum Cmd {
     Status,
 }
 
-pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     let args = Args::parse_from(argv);
-    capsulad::logging::init("warn");
+    crate::logging::init("warn");
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
@@ -81,12 +80,12 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     }
 }
 
-async fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
-    use capsulad::error::CapError;
+async fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
+    use crate::error::CapError;
     let conn = zbus::Connection::system()
         .await
         .map_err(|e| CapError::Bluez(format!("system bus: {e}")))?;
-    let adapter_path = capsulad::bluetooth::adapter::find_adapter_path(&conn)
+    let adapter_path = crate::bluetooth::adapter::find_adapter_path(&conn)
         .await
         .map_err(CapError::other)?
         .ok_or_else(|| CapError::Bluez("no adapter found".into()))?;
@@ -227,13 +226,13 @@ async fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
         }
         Cmd::Play | Cmd::Pause | Cmd::Next | Cmd::Prev => {
             let cmd = match args.cmd {
-                Cmd::Play => capsulad::bluetooth::avrcp::AvrcpCommand::Play,
-                Cmd::Pause => capsulad::bluetooth::avrcp::AvrcpCommand::Pause,
-                Cmd::Next => capsulad::bluetooth::avrcp::AvrcpCommand::Next,
-                _ => capsulad::bluetooth::avrcp::AvrcpCommand::Prev,
+                Cmd::Play => crate::bluetooth::AvrcpCommand::Play,
+                Cmd::Pause => crate::bluetooth::AvrcpCommand::Pause,
+                Cmd::Next => crate::bluetooth::AvrcpCommand::Next,
+                _ => crate::bluetooth::AvrcpCommand::Prev,
             };
             let devices = snapshot(&conn).await?;
-            let avrcp = capsulad::bluetooth::avrcp::Avrcp::new(std::sync::Arc::new(conn.clone()));
+            let avrcp = crate::bluetooth::Avrcp::new(std::sync::Arc::new(conn.clone()));
             let delivered = avrcp.send(&devices, cmd).await.map_err(CapError::other)?;
             if !delivered {
                 return Err(CapError::Bluez(
@@ -256,18 +255,18 @@ impl DiscoveryGuard<'_> {
     }
 }
 
-async fn snapshot(conn: &zbus::Connection) -> capsulad::error::CapResult<DeviceMap> {
+async fn snapshot(conn: &zbus::Connection) -> crate::error::CapResult<DeviceMap> {
     use zbus::fdo::ObjectManagerProxy;
     let om = ObjectManagerProxy::builder(conn)
         .destination("org.bluez")
         .path("/")
         .build()
         .await
-        .map_err(capsulad::error::CapError::other)?;
+        .map_err(crate::error::CapError::other)?;
     let objects = om
         .get_managed_objects()
         .await
-        .map_err(capsulad::error::CapError::other)?;
+        .map_err(crate::error::CapError::other)?;
     let mut map = DeviceMap::default();
     map.apply_snapshot(&objects);
     Ok(map)
@@ -276,8 +275,8 @@ async fn snapshot(conn: &zbus::Connection) -> capsulad::error::CapResult<DeviceM
 fn resolve<'a>(
     devices: &'a DeviceMap,
     target: &str,
-) -> capsulad::error::CapResult<&'a capsulad::bluetooth::DeviceInfo> {
-    use capsulad::error::CapError;
+) -> crate::error::CapResult<&'a crate::bluetooth::DeviceInfo> {
+    use crate::error::CapError;
     devices
         .devices
         .values()
@@ -295,8 +294,8 @@ fn resolve<'a>(
 /// owns the agent slot, BlueZ allows multiple agents — but the daemon's
 /// window policy governs acceptance; we tell the user about that instead of
 /// silently fighting over it.
-async fn pair_with(conn: &zbus::Connection, mac: &str) -> capsulad::error::CapResult<()> {
-    use capsulad::error::CapError;
+async fn pair_with(conn: &zbus::Connection, mac: &str) -> crate::error::CapResult<()> {
+    use crate::error::CapError;
     use zbus::object_server::SignalEmitter;
 
     const CLI_AGENT_PATH: &str = "/org/capsula/cli-agent";
@@ -346,14 +345,14 @@ async fn pair_with(conn: &zbus::Connection, mac: &str) -> capsulad::error::CapRe
 
     // If a daemon is active, its agent governs the pairing window; BlueZ uses
     // the default agent. Register ours as a fallback only.
-    let agent_manager = capsulad::bluetooth::dbus::AgentManager1Proxy::builder(conn)
+    let agent_manager = crate::bluetooth::AgentManager1Proxy::builder(conn)
         .build()
         .await
         .map_err(CapError::other)?;
     conn.object_server()
         .at(ObjectPath::from_static_str(CLI_AGENT_PATH)?, CliAgent)
         .await
-        .map_err(capsulad::error::CapError::other)?;
+        .map_err(crate::error::CapError::other)?;
     agent_manager
         .register_agent(
             ObjectPath::from_static_str(CLI_AGENT_PATH)?,

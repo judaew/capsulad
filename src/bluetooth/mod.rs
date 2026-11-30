@@ -33,14 +33,17 @@ use tokio::sync::oneshot;
 use zbus::message::Header;
 use zbus::{MatchRule, MessageStream, OwnedVariant};
 
-pub mod a2dp;
-pub mod adapter;
-pub mod agent;
-pub mod avrcp;
-pub mod dbus;
-pub mod devices;
+pub(crate) mod a2dp;
+pub(crate) mod adapter;
+pub(crate) mod agent;
+pub(crate) mod avrcp;
+pub(crate) mod dbus;
+pub(crate) mod devices;
 
 pub use adapter::Adapter;
+pub use agent::{AGENT_PATH, Agent, PairingWindowState};
+pub use avrcp::{Avrcp, AvrcpCommand};
+pub use dbus::{Adapter1Proxy, AgentManager1Proxy, Device1Proxy, MediaTransport1Proxy};
 pub use devices::{DeviceInfo, DeviceMap};
 
 /// A2DP sink UUID — the only MediaTransport1 that carries audio. The AVRCP
@@ -67,6 +70,7 @@ pub const A2DP_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Events forwarded to the daemon orchestrator.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum BtEvent {
     DeviceConnected {
         path: String,
@@ -110,6 +114,7 @@ pub struct AssistantPauseState {
 
 /// Commands INTO the service (from daemon / pairing API).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum BtCommand {
     PairingOn {
         timeout: Duration,

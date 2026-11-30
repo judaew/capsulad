@@ -203,29 +203,6 @@ impl AssistantClient {
         })
     }
 
-    /// OpenAI-compatible chat completion. Thinking is disabled explicitly.
-    /// Only `message.content` is read — provider reasoning is never spoken.
-    pub fn complete(&self, messages: &[Message]) -> CapResult<String> {
-        let started = Instant::now();
-        let model = self.cfg.assistant_llm_model.trim();
-        let text = self.chat(
-            &self.cfg.assistant_llm_url,
-            &self.keys.llm,
-            model,
-            messages,
-            2048,
-            1.0,
-        )?;
-        tracing::info!(
-            provider = "LLM",
-            model,
-            thinking = false,
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "LLM answer"
-        );
-        Ok(text)
-    }
-
     /// First assistant call: select an intent, extract slots and provide a
     /// short reply in the language of the system prompt. One compact call,
     /// no provider tool schemas.

@@ -6,15 +6,15 @@
 //! `listening.json` from live RMS. On success or failure the original music
 //! state is restored (docs/assistant.md).
 
-pub mod audio;
-pub mod client;
-pub mod config;
-pub mod datetime;
-pub mod history;
-pub mod intents;
-pub mod wake;
-pub mod wav;
-pub mod weather;
+pub(crate) mod audio;
+pub(crate) mod client;
+pub(crate) mod config;
+pub(crate) mod datetime;
+pub(crate) mod history;
+pub(crate) mod intents;
+pub(crate) mod wake;
+pub(crate) mod wav;
+pub(crate) mod weather;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};

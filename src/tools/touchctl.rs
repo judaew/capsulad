@@ -2,10 +2,9 @@
 
 use std::sync::mpsc::{TryRecvError, channel};
 
-use capsulad::config::Config;
-use capsulad::touch::device::TouchStreamEvent;
-use capsulad::touch::device::play_file_with_axes;
-use capsulad::touch::discovery::discover;
+use crate::config::Config;
+use crate::touch::device::play_file_with_axes;
+use crate::touch::{TouchStreamEvent, discover};
 
 #[derive(clap::Parser)]
 #[command(
@@ -30,9 +29,9 @@ struct Args {
     file: Option<String>,
 }
 
-pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     let args: Args = clap::Parser::parse_from(argv);
-    capsulad::logging::init("warn");
+    crate::logging::init("warn");
     install_signal_exit();
     let cfg = match Config::load() {
         Ok(c) => c,
@@ -65,7 +64,7 @@ fn install_signal_exit() {
     }
 }
 
-fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
     let disc = discover(&cfg.input_dir)?;
     if args.debug {
         for (path, name) in &disc.scanned {
@@ -121,7 +120,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
             std::process::exit(3);
         }
         if let Some(t) = touch {
-            capsulad::touch::device::spawn_touch_reader(
+            crate::touch::device::spawn_touch_reader(
                 t,
                 cfg.clone(),
                 tx.clone(),
@@ -129,7 +128,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
             );
         }
         if let Some(m) = disc.mic {
-            capsulad::touch::device::spawn_mic_reader(
+            crate::touch::device::spawn_mic_reader(
                 m,
                 tx.clone(),
                 std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -149,14 +148,14 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
             }
         } else {
             rx.recv_timeout(std::time::Duration::from_secs(600))
-                .map_err(|_| capsulad::error::CapError::Evdev("input timeout".into()))?
+                .map_err(|_| crate::error::CapError::Evdev("input timeout".into()))?
         };
         match ev {
             TouchStreamEvent::Gesture(g) => {
                 if args.human {
-                    println!("{}", capsulad::cli::gesture_human(&g));
+                    println!("{}", crate::cli::gesture_human(&g));
                 } else {
-                    println!("{}", capsulad::cli::gesture_json(&g));
+                    println!("{}", crate::cli::gesture_json(&g));
                 }
                 seen += 1;
             }
@@ -164,12 +163,12 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
                 if args.human {
                     // Readable states (user request 2026-11-21): "mic state=on".
                     let s = match m.state {
-                        capsulad::touch::mic::MicState::On => "on",
-                        capsulad::touch::mic::MicState::Off => "off",
+                        crate::touch::MicState::On => "on",
+                        crate::touch::MicState::Off => "off",
                     };
                     println!("mic state={s}");
                 } else {
-                    println!("{}", capsulad::cli::mic_json(&m));
+                    println!("{}", crate::cli::mic_json(&m));
                 }
                 seen += 1;
             }

@@ -9,6 +9,7 @@ use crate::led::Leds;
 
 /// Playback result reported when the animation ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PlaybackEvent {
     Finished,
     Cancelled,
@@ -38,7 +39,7 @@ impl CancelToken {
 /// - `loop=true` restarts from a fresh timeline deadline;
 /// - cancellation exits promptly and reports `Cancelled`.
 ///
-/// `seek()` never starts a background timer — use [`crate::anim::timeline`].
+/// `seek()` never starts a background timer — use [`crate::anim::seek_index`].
 pub fn play_blocking(
     anim: Animation,
     leds: Arc<Leds>,

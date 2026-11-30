@@ -16,6 +16,7 @@ pub struct SoundRequest {
 /// the generation, so stale FIFO entries are dropped by the worker even when
 /// the bounded queue was full and the `Clear` marker could not be enqueued.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SoundCommand {
     Play { req: SoundRequest, generation: u64 },
     Clear { generation: u64 },
@@ -39,6 +40,7 @@ impl SoundRequest {
 
 /// Internet radio channels exposed to the voice assistant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RadioChannel {
     Mix1,
     Mix2,
@@ -138,6 +140,7 @@ impl RadioChannel {
 /// Commands accepted by the RadioLane worker. Playback starts only for a
 /// `Play` command; the worker reconnects on its own until stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RadioCommand {
     Play { channel: RadioChannel },
     Stop,
@@ -146,6 +149,7 @@ pub enum RadioCommand {
 
 /// Music queue commands (MusicLane worker owns all state, spec 13.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MusicCommand {
     /// Start current track or the first one.
     Play,

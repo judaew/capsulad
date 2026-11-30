@@ -17,6 +17,7 @@ use crate::touch::session::SessionTracker;
 
 /// Everything the reader threads forward to the daemon / CLI.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TouchStreamEvent {
     Gesture(Gesture),
     Mic(crate::touch::mic::MicSwitchEvent),
@@ -133,7 +134,7 @@ impl TouchPipeline {
 /// (timeval: i64 sec + i64 usec, then u16 type, u16 code, i32 value = 24 B).
 pub const RAW_RECORD_SIZE: usize = 24;
 
-pub fn read_raw_events(file: &Path) -> CapResult<Vec<RawEvent>> {
+pub(crate) fn read_raw_events(file: &Path) -> CapResult<Vec<RawEvent>> {
     let data = std::fs::read(file)
         .map_err(|e| CapError::Evdev(format!("read {}: {e}", file.display())))?;
     let mut out = Vec::with_capacity(data.len() / RAW_RECORD_SIZE);
@@ -378,14 +379,9 @@ fn run_reader(
     }
 }
 
-/// Synchronous raw-file playback (spec 11.6): `touchctl --file rec.bin`.
-pub fn play_file(cfg: &Config, file: &Path, tx: &Sender<TouchStreamEvent>) -> CapResult<usize> {
-    play_file_with_axes(cfg, file, None, tx)
-}
-
 /// Replay with the device axis ranges. Without them the swap+invert transform
 /// is missing and vertical swipes/rotate direction come out mirrored.
-pub fn play_file_with_axes(
+pub(crate) fn play_file_with_axes(
     cfg: &Config,
     file: &Path,
     axes: Option<crate::touch::transform::Axes>,
@@ -457,7 +453,7 @@ mod tests {
         push(EV_KEY, BTN_TOUCH, 0, 1000, 100_000);
         push(EV_SYN, SYN_REPORT, 0, 1000, 100_000);
         std::fs::write(&p, &data).unwrap();
-        let n = play_file(&cfg, &p, &tx).unwrap();
+        let n = play_file_with_axes(&cfg, &p, None, &tx).unwrap();
         assert_eq!(n, 4);
         let mut got_tap = false;
         while let Ok(ev) = rx.try_recv() {

@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use capsulad::cli;
-use capsulad::config::Config;
-use capsulad::led::{Leds, als::AmbientLight};
+use crate::cli;
+use crate::config::Config;
+use crate::led::{AmbientLight, Leds};
 
 #[derive(clap::Parser)]
 #[command(name = "capsulad ledctl", about = "Capsula LED diagnostics")]
@@ -54,9 +54,9 @@ enum Cmd {
     },
 }
 
-pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     let args: Args = clap::Parser::parse_from(argv);
-    capsulad::logging::init("info");
+    crate::logging::init("info");
     install_signal_exit();
     let cfg = match Config::load() {
         Ok(c) => c,
@@ -88,7 +88,7 @@ fn install_signal_exit() {
     }
 }
 
-fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
     let leds = Leds::from_config(cfg)?;
     match args.cmd {
         Cmd::Status { json } => {
@@ -109,7 +109,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
         Cmd::Off => leds.off()?,
         Cmd::Channel { channel, value } => {
             if channel > 38 {
-                return Err(capsulad::error::CapError::Led(format!(
+                return Err(crate::error::CapError::Led(format!(
                     "channel {channel} out of 0..38"
                 )));
             }
@@ -118,7 +118,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
         Cmd::Ring { color } => leds.set_ring(cli::parse_cli_color(&color)?)?,
         Cmd::Segment { index, color } => {
             if index > 11 {
-                return Err(capsulad::error::CapError::Led(format!(
+                return Err(crate::error::CapError::Led(format!(
                     "segment {index} out of 0..11"
                 )));
             }
@@ -129,7 +129,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
         Cmd::Progress { pct, color } => {
             let c = match color {
                 Some(c) => cli::parse_cli_color(&c)?,
-                None => capsulad::led::render::WHITE,
+                None => crate::led::WHITE,
             };
             leds.progress(pct as f64, c)?;
         }
@@ -141,7 +141,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
             json,
         } => {
             if watch == Some(0) {
-                return Err(capsulad::error::CapError::Other(
+                return Err(crate::error::CapError::Other(
                     "light --watch: interval must be > 0 ms".into(),
                 ));
             }

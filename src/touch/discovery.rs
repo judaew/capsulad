@@ -10,6 +10,7 @@ use crate::error::{CapError, CapResult};
 use crate::touch::transform::Axes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DeviceKind {
     Touch,
     Mic,

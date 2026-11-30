@@ -1,7 +1,6 @@
 //! Animation integration tests (spec 20.2) on real stock assets.
 
-use capsulad::anim::parser::parse_file;
-use capsulad::anim::timeline::{frame_at, seek_index};
+use capsulad::anim::{Schema, frame_at, parse_file, parse_json, seek_index};
 
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -17,7 +16,7 @@ fn stock_volume_json_is_seek_map() {
         return;
     }
     let anim = parse_file(&path).expect("volume.json parses");
-    assert_eq!(anim.schema, capsulad::anim::model::Schema::Seconds);
+    assert_eq!(anim.schema, Schema::Seconds);
     assert_eq!(anim.frames.len(), 360, "stock volume.json has 360 frames");
     // 60 fps spacing confirmed in the audit; the parser adds the final
     // hold frame (last gap = 0.0166 s), so the total is 5.9594 + 0.0166.
@@ -89,7 +88,6 @@ fn stock_assets_colors_are_valid_hex() {
 fn missing_duration_fallback_is_stock_derived() {
     // Last frame of a seconds-only file holds the previous inter-frame gap
     // (documented stock-derived rule, docs/device-constants.md, "Animations and sounds").
-    use capsulad::anim::parser::parse_json;
     let colors = vec!["\"#000000\""; 13].join(",");
     let json = format!(
         r#"[

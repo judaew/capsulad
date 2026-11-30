@@ -56,7 +56,7 @@ pub fn mic_json(ev: &crate::touch::mic::MicSwitchEvent) -> String {
 
 /// Parse `RRGGBB` / `#RRGGBB` for CLI color arguments.
 pub fn parse_cli_color(s: &str) -> crate::error::CapResult<crate::led::Rgb> {
-    crate::anim::model::parse_color(s)
+    crate::led::parse_color(s)
 }
 
 /// Human-friendly per-gesture text (touchctl --human).

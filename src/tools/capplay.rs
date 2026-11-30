@@ -1,6 +1,6 @@
 //! `capsulad capplay` — standalone file/PCM player (spec 17.4).
 
-use capsulad::config::Config;
+use crate::config::Config;
 
 #[derive(clap::Parser)]
 #[command(
@@ -24,9 +24,9 @@ struct Args {
     list_formats: bool,
 }
 
-pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     let args: Args = clap::Parser::parse_from(argv);
-    capsulad::logging::init("warn");
+    crate::logging::init("warn");
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
@@ -41,7 +41,7 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     0
 }
 
-fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
     if args.list_formats {
         println!("containers/codecs (Symphonia, pure Rust):");
         println!("  flac, mp3, ogg-vorbis, ogg-opus (symphonia-opus), wav/pcm, m4a-aac-lc, alac");
@@ -52,16 +52,16 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
         use std::io::Read;
         let mut data = Vec::new();
         std::io::stdin().read_to_end(&mut data)?;
-        let spec = capsulad::audio::pcm::PcmSpec {
+        let spec = crate::audio::PcmSpec {
             rate: args.rate,
             channels: args.channels,
         };
-        capsulad::audio::pcm::validate_spec(spec)?;
-        let chunk = capsulad::audio::pcm::PcmChunk {
+        crate::audio::validate_spec(spec)?;
+        let chunk = crate::audio::PcmChunk {
             spec,
             data: to_i16(&data),
         };
-        let pa = capsulad::audio::pulse::PulseSimple::open(cfg, spec, "capplay-stdin")?;
+        let pa = crate::audio::PulseSimple::open(cfg, spec, "capplay-stdin")?;
         pa.write_chunk(&chunk)?;
         pa.drain()?;
         return Ok(());
@@ -71,21 +71,21 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
         std::process::exit(2);
     };
     let path = std::path::Path::new(&file);
-    let (spec, data) = capsulad::audio::decode::decode_file(path)?;
+    let (spec, data) = crate::audio::decode_file(path)?;
     tracing::info!(
         rate = spec.rate,
         channels = spec.channels,
         samples = data.len(),
         "decoded"
     );
-    let pa = capsulad::audio::pulse::PulseSimple::open(cfg, spec, "capplay")?;
+    let pa = crate::audio::PulseSimple::open(cfg, spec, "capplay")?;
     // Stream in chunks to keep memory latency low.
     let frame = spec.channels as usize;
     let chunk_frames = 8192;
     let mut pos = 0usize;
     while pos < data.len() {
         let end = (pos + chunk_frames * frame).min(data.len());
-        let chunk = capsulad::audio::pcm::PcmChunk {
+        let chunk = crate::audio::PcmChunk {
             spec,
             data: data[pos..end].to_vec(),
         };

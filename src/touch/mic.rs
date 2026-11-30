@@ -4,6 +4,7 @@
 use crate::touch::contact::{EV_SW, RawEvent, SW_MICROPHONE_INSERT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MicState {
     On,
     Off,

@@ -7,8 +7,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use capsulad::bluetooth::avrcp::{Avrcp, AvrcpCommand};
-use capsulad::bluetooth::devices::{DeviceInfo, DeviceMap};
+use capsulad::bluetooth::{
+    AGENT_PATH, Agent, Avrcp, AvrcpCommand, DeviceInfo, DeviceMap, MediaTransport1Proxy,
+    PairingWindowState,
+};
 use zbus::ObjectPath;
 
 /// One private bus per test process (two daemons + env races hang the run).
@@ -90,7 +92,7 @@ async fn transport_proxy_property_names_match_bluez() {
         .await
         .unwrap();
 
-    let proxy = capsulad::bluetooth::dbus::MediaTransport1Proxy::builder(&conn)
+    let proxy = MediaTransport1Proxy::builder(&conn)
         .destination("org.capsula.transport.test")
         .path(&path)
         .cache_properties(zbus::proxy::CacheProperties::No)
@@ -130,11 +132,11 @@ async fn agent_serves_just_works_methods() {
             .await
             .unwrap(),
     );
-    let window = Arc::new(capsulad::bluetooth::agent::PairingWindowState::default());
+    let window = Arc::new(PairingWindowState::default());
     conn.object_server()
         .at(
-            ObjectPath::from_static_str(capsulad::bluetooth::agent::AGENT_PATH).unwrap(),
-            capsulad::bluetooth::agent::Agent {
+            ObjectPath::from_static_str(AGENT_PATH).unwrap(),
+            Agent {
                 window: window.clone(),
             },
         )
@@ -143,7 +145,7 @@ async fn agent_serves_just_works_methods() {
 
     let agent = Agent1LocalProxy::builder(&conn)
         // (no ObjectManager needed for direct method calls)
-        .path(capsulad::bluetooth::agent::AGENT_PATH)
+        .path(AGENT_PATH)
         .build()
         .await
         .unwrap();

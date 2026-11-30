@@ -11,12 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use capsulad::anim::model::format_color;
-use capsulad::anim::parser::parse_file;
-use capsulad::anim::player::play_blocking;
-use capsulad::anim::timeline::seek_index;
-use capsulad::config::Config;
-use capsulad::led::Leds;
+use crate::anim::{parse_file, play_blocking, seek_index};
+use crate::config::Config;
+use crate::led::{Leds, format_color};
 
 #[derive(clap::Parser)]
 #[command(name = "capsulad animctl", about = "Stock LED animation diagnostics")]
@@ -94,9 +91,9 @@ fn install_signal_handlers() {
     }
 }
 
-pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
+pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     let args: Args = clap::Parser::parse_from(argv);
-    capsulad::logging::init("warn");
+    crate::logging::init("warn");
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
@@ -111,7 +108,7 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     0
 }
 
-fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
+fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
     install_signal_handlers();
     match args.cmd {
         Cmd::List { json } => {
@@ -125,7 +122,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
             if json {
                 println!(
                     "{}",
-                    serde_json::to_string(&names).map_err(capsulad::error::CapError::other)?
+                    serde_json::to_string(&names).map_err(crate::error::CapError::other)?
                 );
             } else {
                 for n in names {
@@ -156,7 +153,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
             let anim = parse_file(&resolve_anim(cfg, &file))?;
             if led {
                 if index >= anim.frames.len() {
-                    return Err(capsulad::error::CapError::InvalidAsset(
+                    return Err(crate::error::CapError::InvalidAsset(
                         anim.name.clone(),
                         format!("frame {index} out of range (0..{})", anim.frames.len()),
                     ));
@@ -174,7 +171,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
                 // Real LED playback; must not run alongside capsulad without
                 // an ownership protocol (spec 10.6).
                 let leds = Arc::new(Leds::from_config(cfg)?);
-                let cancel: capsulad::anim::player::CancelToken = Default::default();
+                let cancel: crate::anim::CancelToken = Default::default();
                 let cancel_watcher = cancel.clone();
                 let handle = play_blocking(anim, leds.clone(), r#loop, cancel.clone(), None);
                 // SIGINT/SIGTERM -> cancel token -> prompt exit (spec 10.4).
@@ -200,7 +197,7 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
                     println!(
                         r#"{{"event":"frame","index":{i},"seconds":{:.4},"colors":{}}}"#,
                         frame.start.as_secs_f64(),
-                        serde_json::to_string(&colors).map_err(capsulad::error::CapError::other)?
+                        serde_json::to_string(&colors).map_err(crate::error::CapError::other)?
                     );
                 }
                 println!(r#"{{"event":"end"}}"#);
@@ -210,12 +207,9 @@ fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
     Ok(())
 }
 
-fn print_frame(
-    anim: &capsulad::anim::model::Animation,
-    index: usize,
-) -> capsulad::error::CapResult<()> {
+fn print_frame(anim: &crate::anim::Animation, index: usize) -> crate::error::CapResult<()> {
     let Some(frame) = anim.frames.get(index) else {
-        return Err(capsulad::error::CapError::InvalidAsset(
+        return Err(crate::error::CapError::InvalidAsset(
             anim.name.clone(),
             format!("frame {index} out of range (0..{})", anim.frames.len()),
         ));
@@ -224,7 +218,7 @@ fn print_frame(
     println!(
         r#"{{"event":"frame","index":{index},"seconds":{:.4},"colors":{}}}"#,
         frame.start.as_secs_f64(),
-        serde_json::to_string(&colors).map_err(capsulad::error::CapError::other)?
+        serde_json::to_string(&colors).map_err(crate::error::CapError::other)?
     );
     Ok(())
 }

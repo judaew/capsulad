@@ -15,6 +15,7 @@ use crate::led::Leds;
 /// LED owners ordered by priority (spec 10.5):
 /// 1 = highest (BT events / pairing intro) .. 4 = gesture effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum LedOwner {
     BtEvent,
     PairingIntro,
@@ -40,6 +41,7 @@ impl LedOwner {
 /// Notifications from the manager to the daemon (via a std mpsc bridged into
 /// the tokio event loop).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum LedNotify {
     /// A timed animation finished naturally.
     Finished { owner: LedOwner, generation: u64 },

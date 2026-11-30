@@ -4,7 +4,7 @@
 //! synthetic fixtures are generated with ffmpeg. A missing fixture skips the
 //! case instead of failing (documented exception, spec 20.1).
 
-use capsulad::audio::decode::decode_file;
+use capsulad::audio::{PcmSpec, decode_file};
 
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -18,10 +18,7 @@ fn synthetic(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-fn decode_path_if_present(
-    path: std::path::PathBuf,
-    name: &str,
-) -> Option<(capsulad::audio::pcm::PcmSpec, Vec<i16>)> {
+fn decode_path_if_present(path: std::path::PathBuf, name: &str) -> Option<(PcmSpec, Vec<i16>)> {
     if !path.exists() {
         eprintln!("fixture {name} missing; skipping");
         return None;
@@ -29,11 +26,11 @@ fn decode_path_if_present(
     Some(decode_file(&path).unwrap_or_else(|e| panic!("{name}: {e}")))
 }
 
-fn decode_if_present(name: &str) -> Option<(capsulad::audio::pcm::PcmSpec, Vec<i16>)> {
+fn decode_if_present(name: &str) -> Option<(PcmSpec, Vec<i16>)> {
     decode_path_if_present(fixture(name), name)
 }
 
-fn decode_synthetic_if_present(name: &str) -> Option<(capsulad::audio::pcm::PcmSpec, Vec<i16>)> {
+fn decode_synthetic_if_present(name: &str) -> Option<(PcmSpec, Vec<i16>)> {
     decode_path_if_present(synthetic(name), name)
 }
 

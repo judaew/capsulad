@@ -5,6 +5,7 @@ use thiserror::Error;
 pub type CapResult<T> = Result<T, CapError>;
 
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum CapError {
     #[error("io: {0}")]
     Io(#[from] std::io::Error),

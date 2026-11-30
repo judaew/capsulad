@@ -16,6 +16,7 @@ use crate::bluetooth::dbus::{MediaControl1Proxy, MediaPlayer1Proxy};
 use crate::bluetooth::devices::DeviceMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AvrcpCommand {
     Play,
     Pause,

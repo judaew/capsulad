@@ -8,6 +8,7 @@ use crate::touch::Gesture;
 use crate::touch::mic::MicSwitchEvent;
 
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum DaemonEvent {
     Gesture(Gesture),
     MicSwitch(MicSwitchEvent),

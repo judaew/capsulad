@@ -1,7 +1,7 @@
 //! Raw evdev representation and Linux input-event constants.
 //!
 //! The runtime pipeline consumes [`RawEvent`] batches directly in
-//! [`crate::touch::session::SessionTracker`]; contact-level synthesis was
+//! [`crate::touch::SessionTracker`]; contact-level synthesis was
 //! removed because the session recognizer already owns press state,
 //! coordinates and frame boundaries.
 

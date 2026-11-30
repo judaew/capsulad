@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::anim::model::{Animation, Frame, Schema, duration_from_f64, parse_color};
+use crate::anim::model::{Animation, Frame, Schema, duration_from_f64};
 use crate::error::{CapError, CapResult};
-use crate::led::FrameColors;
+use crate::led::{FrameColors, parse_color};
 
 const GROUPS: usize = 13;
 

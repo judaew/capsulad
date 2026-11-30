@@ -1,11 +1,12 @@
 //! Gesture types and config shared by the daemon and CLI.
 //!
-//! Recognition itself lives in [`crate::touch::session::SessionTracker`],
+//! Recognition itself lives in [`crate::touch::SessionTracker`],
 //! which works directly on raw evdev frames (see the 2026-11-23 capture-driven
 //! rewrite). Panel geometry thresholds are derived from the discovered axes;
 //! directions are device constants, not config.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Direction {
     Left,
     Right,
@@ -14,6 +15,7 @@ pub enum Direction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RotateDir {
     Cw,
     Ccw,
@@ -29,6 +31,7 @@ impl std::fmt::Display for RotateDir {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RotatePhase {
     Start,
     Move,
@@ -36,6 +39,7 @@ pub enum RotatePhase {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Gesture {
     Tap,
     DoubleTap,
@@ -105,7 +109,7 @@ pub struct GestureConfig {
     pub center: (f64, f64),
     /// Minimum distance from the center for rotation to engage (panel px):
     /// rotation happens on the outer ring, taps/swipes live inside the
-    /// ~2 cm center zone (see [`CENTER_ZONE_RATIO`]).
+    /// ~2 cm center zone (see `CENTER_ZONE_RATIO`).
     pub rot_min_ring_dist: f64,
     pub rot_min_deg: f64,
     pub rot_step_deg: f64,

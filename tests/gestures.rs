@@ -2,12 +2,12 @@
 //! through the shared TouchPipeline (device == file == test path).
 
 use capsulad::config::Config;
-use capsulad::touch::contact::{
-    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID, BTN_TOUCH, EV_ABS, EV_KEY, EV_SYN,
-    RawEvent, SYN_REPORT,
+use capsulad::touch::testing::feed_raw_events;
+use capsulad::touch::{
+    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID, BTN_TOUCH, Direction, EV_ABS, EV_KEY,
+    EV_SW, EV_SYN, Gesture, RawEvent, RotatePhase, SW_MICROPHONE_INSERT, SYN_REPORT, TouchPipeline,
+    TouchStreamEvent,
 };
-use capsulad::touch::device::{TouchPipeline, TouchStreamEvent, feed_raw_events};
-use capsulad::touch::gestures::{Direction, Gesture, RotatePhase};
 
 fn ev(t: u16, c: u16, v: i32, ts: u64) -> RawEvent {
     RawEvent {
@@ -183,8 +183,6 @@ fn triple_tap_and_multi() {
 
 #[test]
 fn mic_switch_stream() {
-    use capsulad::touch::contact::EV_SW;
-    use capsulad::touch::contact::SW_MICROPHONE_INSERT;
     let cfg = Config::default();
     let mut p = TouchPipeline::new(&cfg, None);
     // Baseline on.
@@ -207,12 +205,12 @@ fn mic_switch_stream() {
     let mic: Vec<_> = out
         .into_iter()
         .filter_map(|e| match e {
-            capsulad::touch::device::TouchStreamEvent::Mic(m) => Some(m),
+            TouchStreamEvent::Mic(m) => Some(m),
             _ => None,
         })
         .collect();
     assert_eq!(mic.len(), 1);
-    assert_eq!(mic[0].state, capsulad::touch::mic::MicState::Off);
+    assert_eq!(mic[0].state, capsulad::touch::MicState::Off);
 }
 
 #[test]
