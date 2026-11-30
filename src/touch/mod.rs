@@ -12,4 +12,4 @@ pub mod transform;
 pub use gestures::{Direction, Gesture, GestureConfig, RotateDir, RotatePhase};
 pub use mic::MicTracker;
 pub use session::SessionTracker;
-pub use transform::{transform_xy, Axes};
+pub use transform::{Axes, transform_xy};

@@ -157,21 +157,27 @@ mod tests {
 
     #[test]
     fn spec_validation() {
-        assert!(validate_spec(PcmSpec {
-            rate: 48000,
-            channels: 2
-        })
-        .is_ok());
-        assert!(validate_spec(PcmSpec {
-            rate: 0,
-            channels: 2
-        })
-        .is_err());
-        assert!(validate_spec(PcmSpec {
-            rate: 48000,
-            channels: 0
-        })
-        .is_err());
+        assert!(
+            validate_spec(PcmSpec {
+                rate: 48000,
+                channels: 2
+            })
+            .is_ok()
+        );
+        assert!(
+            validate_spec(PcmSpec {
+                rate: 0,
+                channels: 2
+            })
+            .is_err()
+        );
+        assert!(
+            validate_spec(PcmSpec {
+                rate: 48000,
+                channels: 0
+            })
+            .is_err()
+        );
     }
 
     #[test]

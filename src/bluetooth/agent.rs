@@ -1,11 +1,11 @@
 //! org.bluez.Agent1 implementation (spec 14.3): headless Just Works pairing
 //! with `NoInputNoOutput`, accepting requests only during the pairing window.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use zbus::object_server::SignalEmitter;
 use zbus::ObjectPath;
+use zbus::object_server::SignalEmitter;
 
 pub const AGENT_PATH: &str = "/org/capsula/agent";
 

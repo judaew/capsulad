@@ -12,7 +12,7 @@
 //! The library handle is stored BEFORE all function pointers and freed last
 //! (spec 6: "the library handle must outlive all function pointers").
 
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::Arc;
 
 use libloading::Library;

@@ -3,10 +3,10 @@
 
 use capsulad::config::Config;
 use capsulad::touch::contact::{
-    RawEvent, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID, BTN_TOUCH, EV_ABS, EV_KEY,
-    EV_SYN, SYN_REPORT,
+    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID, BTN_TOUCH, EV_ABS, EV_KEY, EV_SYN,
+    RawEvent, SYN_REPORT,
 };
-use capsulad::touch::device::{feed_raw_events, TouchPipeline, TouchStreamEvent};
+use capsulad::touch::device::{TouchPipeline, TouchStreamEvent, feed_raw_events};
 use capsulad::touch::gestures::{Direction, Gesture, RotatePhase};
 
 fn ev(t: u16, c: u16, v: i32, ts: u64) -> RawEvent {
@@ -61,8 +61,8 @@ fn collect(pipeline: &mut TouchPipeline, events: &[RawEvent]) -> Vec<Gesture> {
 #[test]
 fn tap_boundaries_through_pipeline() {
     let cfg = Config::default(); // tap 350, noise 5, double 700
-                                 // 4 ms contact: dropped by the noise filter. Device captures show real
-                                 // taps as short as 8 ms, so the noise gate is 5 ms.
+    // 4 ms contact: dropped by the noise filter. Device captures show real
+    // taps as short as 8 ms, so the noise gate is 5 ms.
     let mut p = TouchPipeline::new(&cfg, None);
     assert!(collect(&mut p, &tap_stream(1000, 1004)).is_empty());
     // 350 ms exactly: tap (boundary inclusive, spec 11.4).

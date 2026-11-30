@@ -4,8 +4,8 @@
 use crate::audio::airplay::AirplayEvent;
 use crate::bluetooth::BtEvent;
 use crate::daemon::led_manager::LedNotify;
-use crate::touch::mic::MicSwitchEvent;
 use crate::touch::Gesture;
+use crate::touch::mic::MicSwitchEvent;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DaemonEvent {

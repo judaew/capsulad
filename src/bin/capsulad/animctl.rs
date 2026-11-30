@@ -8,8 +8,8 @@
 //!   device-constants.md, "Animations and sounds"), and SIGINT/SIGTERM cancels cleanly with LEDs off.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use capsulad::anim::model::format_color;
 use capsulad::anim::parser::parse_file;

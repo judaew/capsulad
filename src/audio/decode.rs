@@ -4,9 +4,9 @@
 
 use std::sync::OnceLock;
 
+use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::codecs::registry::CodecRegistry;
-use symphonia::core::codecs::CodecParameters;
 use symphonia::core::common::Tier;
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
@@ -14,7 +14,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
-use crate::audio::pcm::{downmix_to_stereo, validate_spec, PcmChunk, PcmSpec};
+use crate::audio::pcm::{PcmChunk, PcmSpec, downmix_to_stereo, validate_spec};
 use crate::error::{CapError, CapResult};
 
 /// Shared codec registry (built once): all enabled Symphonia codecs plus the
@@ -136,7 +136,7 @@ impl Decoder {
                 Ok(Some(p)) => p,
                 Ok(None) => return Ok(None),
                 Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Ok(None)
+                    return Ok(None);
                 }
                 Err(e) => return Err(CapError::Decode(format!("packet: {e}"))),
             };
@@ -163,7 +163,7 @@ impl Decoder {
                     continue;
                 }
                 Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Ok(None)
+                    return Ok(None);
                 }
                 Err(e) => return Err(CapError::Decode(format!("decode: {e}"))),
             }

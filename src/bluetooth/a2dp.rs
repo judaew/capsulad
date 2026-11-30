@@ -9,11 +9,11 @@
 use std::collections::HashMap;
 
 use tokio::sync::mpsc;
-use zbus::{interface, ObjectPath, OwnedVariant};
+use zbus::{ObjectPath, OwnedVariant, interface};
 
 use super::dbus::Media1Proxy;
 use crate::audio::a2dp::{
-    aac_capabilities, select_configuration, A2DP_SINK_UUID, AAC_CODEC_ID, ENDPOINT_PATH,
+    A2DP_SINK_UUID, AAC_CODEC_ID, ENDPOINT_PATH, aac_capabilities, select_configuration,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

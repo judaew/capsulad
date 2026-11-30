@@ -2,14 +2,14 @@
 
 use std::os::fd::AsRawFd;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::config::Config;
 use crate::error::{CapError, CapResult};
-use crate::touch::contact::{RawEvent, EV_SYN, SYN_REPORT};
+use crate::touch::contact::{EV_SYN, RawEvent, SYN_REPORT};
 use crate::touch::discovery::FoundDevice;
 use crate::touch::gestures::Gesture;
 use crate::touch::mic::MicTracker;
@@ -64,11 +64,7 @@ fn set_nonblocking(dev: &evdev::Device, enable: bool) {
 
 fn ts_ms(sec: i64, usec: i64) -> u64 {
     let v = sec as i128 * 1000 + usec as i128 / 1000;
-    if v < 0 {
-        0
-    } else {
-        v as u64
-    }
+    if v < 0 { 0 } else { v as u64 }
 }
 
 /// Shared pipeline: session-based gesture recognition + mic tracking.

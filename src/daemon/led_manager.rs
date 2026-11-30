@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::anim::model::Animation;
-use crate::anim::player::{play_sync, CancelToken, PlaybackEvent};
+use crate::anim::player::{CancelToken, PlaybackEvent, play_sync};
 use crate::led::FrameColors;
 use crate::led::Leds;
 
@@ -263,10 +263,10 @@ impl LedManager {
                     .map(|r| r.generation);
                 let should_fire = match (&bound, now_active) {
                     // Same run still active: stop it, clear ownership, off.
-                    (Some((gen, cancel)), Some(active_gen)) if *gen == active_gen => {
+                    (Some((bound_gen, cancel)), Some(active_gen)) if *bound_gen == active_gen => {
                         cancel.cancel();
                         let mut guard = run_state.lock().expect("led run lock");
-                        if guard.as_ref().is_some_and(|r| r.generation == *gen) {
+                        if guard.as_ref().is_some_and(|r| r.generation == *bound_gen) {
                             *guard = None;
                         }
                         true

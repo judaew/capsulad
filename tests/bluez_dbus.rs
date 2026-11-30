@@ -4,8 +4,8 @@
 //! defined in `src/bluetooth/a2dp.rs`; these client-side tests skip when
 //! dbus-daemon is not available on the build host.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use capsulad::bluetooth::avrcp::{Avrcp, AvrcpCommand};
 use capsulad::bluetooth::devices::{DeviceInfo, DeviceMap};
@@ -44,8 +44,8 @@ fn spawn_private_bus_inner() -> Option<String> {
     }
     // Leak the child intentionally: the bus must live for the whole test.
     std::mem::forget(child);
-    // Safety: test harness is single-threaded per test process.
-    std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &addr);
+    // SAFETY: test harness is single-threaded per test process.
+    unsafe { std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &addr) };
     Some(addr)
 }
 
@@ -151,24 +151,30 @@ async fn agent_serves_just_works_methods() {
 
     // Outside the pairing window: auto-accept must be refused (spec 14.3).
     window.set_open(false);
-    assert!(agent
-        .request_confirmation(device.clone(), 123456)
-        .await
-        .is_err());
+    assert!(
+        agent
+            .request_confirmation(device.clone(), 123456)
+            .await
+            .is_err()
+    );
     assert!(agent.request_authorization(device.clone()).await.is_err());
 
     // Inside the 120 s window: Just Works acceptance (spec 14.3/14.4).
     window.set_open(true);
-    assert!(agent
-        .request_confirmation(device.clone(), 123456)
-        .await
-        .is_ok());
+    assert!(
+        agent
+            .request_confirmation(device.clone(), 123456)
+            .await
+            .is_ok()
+    );
     assert!(agent.request_authorization(device.clone()).await.is_ok());
     // Service authorization is always allowed (paired device reconnects).
-    assert!(agent
-        .authorize_service(device.clone(), "0000110b-0000-1000-8000-00805f9b34fb")
-        .await
-        .is_ok());
+    assert!(
+        agent
+            .authorize_service(device.clone(), "0000110b-0000-1000-8000-00805f9b34fb")
+            .await
+            .is_ok()
+    );
 
     // Window closed again: refused (no permanent Just Works mode).
     window.set_open(false);

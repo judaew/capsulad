@@ -14,13 +14,13 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::audio::decode::Decoder;
 use crate::audio::pulse::PulseSimple;
-use crate::config::{load_sys_volume, Config};
+use crate::config::{Config, load_sys_volume};
 use crate::error::CapResult;
 use crate::player::commands::{SoundCommand, SoundRequest};
 
@@ -264,7 +264,7 @@ fn worker_with<F>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::{channel, sync_channel, RecvTimeoutError};
+    use std::sync::mpsc::{RecvTimeoutError, channel, sync_channel};
     use std::time::{Duration, Instant};
 
     /// Regression: the old code set the flag first but used `try_send` for the

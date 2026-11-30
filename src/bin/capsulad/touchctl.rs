@@ -1,10 +1,10 @@
 //! `capsulad touchctl` — touch/mic diagnostics (spec 11.6).
 
-use std::sync::mpsc::{channel, TryRecvError};
+use std::sync::mpsc::{TryRecvError, channel};
 
 use capsulad::config::Config;
-use capsulad::touch::device::play_file_with_axes;
 use capsulad::touch::device::TouchStreamEvent;
+use capsulad::touch::device::play_file_with_axes;
 use capsulad::touch::discovery::discover;
 
 #[derive(clap::Parser)]

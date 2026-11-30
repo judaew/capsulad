@@ -1,7 +1,7 @@
 //! Animation playback with drift-free deadlines and cancellation (spec 10.4).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::anim::model::Animation;

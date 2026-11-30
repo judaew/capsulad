@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use capsulad::cli;
 use capsulad::config::Config;
-use capsulad::led::{als::AmbientLight, Leds};
+use capsulad::led::{Leds, als::AmbientLight};
 
 #[derive(clap::Parser)]
 #[command(name = "capsulad ledctl", about = "Capsula LED diagnostics")]

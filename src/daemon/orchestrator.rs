@@ -21,11 +21,11 @@ use crate::daemon::led_manager::{LedManager, LedNotify, LedOwner};
 use crate::error::{CapError, CapResult};
 use crate::player::commands::MusicCommand;
 use crate::player::{MusicLaneHandle, SoundsLaneHandle};
-use crate::touch::device::{spawn_mic_reader, spawn_touch_reader, TouchStreamEvent};
+use crate::touch::Gesture;
+use crate::touch::device::{TouchStreamEvent, spawn_mic_reader, spawn_touch_reader};
 use crate::touch::discovery::discover;
 use crate::touch::gestures::RotatePhase;
 use crate::touch::mic::MicState;
-use crate::touch::Gesture;
 
 /// State machine for the rotate→music-volume gesture. `current` lives only in
 /// memory: the BT source is authoritative for AVRCP volume while connected and
@@ -1386,7 +1386,7 @@ mod tests {
         assert!(v.crossed_sound_step(41)); // crossed 50 downwards, skips 40
         assert!(v.crossed_sound_step(0)); // crossed 10 and 0: one sound
         assert!(!v.crossed_sound_step(0)); // clamped, no new boundary
-                                           // A new rotate re-baselines at the current level.
+        // A new rotate re-baselines at the current level.
         v.last_sound_step = None;
         assert!(!v.crossed_sound_step(37));
         assert!(!v.crossed_sound_step(39));

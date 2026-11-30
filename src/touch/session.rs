@@ -18,8 +18,8 @@
 //! `GestureConfig`.
 
 use crate::touch::contact::{
-    RawEvent, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID, ABS_X, ABS_Y, BTN_TOUCH,
-    EV_ABS, EV_KEY,
+    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID, ABS_X, ABS_Y, BTN_TOUCH, EV_ABS,
+    EV_KEY, RawEvent,
 };
 use crate::touch::gestures::{Direction, Gesture, GestureConfig, RotateDir, RotatePhase};
 use crate::touch::transform::Axes;

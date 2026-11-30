@@ -1,7 +1,7 @@
 //! Mic switch tracking (spec 11.5): `EV_SW / SW_MICROPHONE_INSERT` from
 //! `gpio-keys`. Verified polarity: value `1` = mic_on, `0` = mic_off.
 
-use crate::touch::contact::{RawEvent, EV_SW, SW_MICROPHONE_INSERT};
+use crate::touch::contact::{EV_SW, RawEvent, SW_MICROPHONE_INSERT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MicState {

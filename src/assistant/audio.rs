@@ -5,13 +5,13 @@
 //! signal instead of a fixed timeline.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::audio::decode::Decoder;
 use crate::audio::{PcmSpec, PulseRecord, PulseSimple};
-use crate::config::{load_sys_volume, Config};
+use crate::config::{Config, load_sys_volume};
 use crate::error::CapResult;
 
 const CAPTURE_RATE: u32 = 16_000;

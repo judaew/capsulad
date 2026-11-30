@@ -3,9 +3,9 @@
 
 use std::collections::HashMap;
 
+use zbus::OwnedVariant;
 use zbus::fdo::ManagedObjects;
 use zbus::names::OwnedInterfaceName;
-use zbus::OwnedVariant;
 
 /// Minimal DeviceInfo (spec 14.5).
 #[derive(Debug, Clone, Default)]

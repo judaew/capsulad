@@ -150,7 +150,7 @@ async fn run_cmd(cfg: &Config, args: Args) -> capsulad::error::CapResult<()> {
                 other => {
                     return Err(CapError::Bluez(format!(
                         "discoverable: on|off, got '{other}'"
-                    )))
+                    )));
                 }
             };
             adapter

@@ -12,9 +12,9 @@
 
 use std::path::PathBuf;
 
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
 use crate::audio::decode::Decoder;
@@ -105,19 +105,11 @@ impl MusicLaneHandle {
 }
 
 fn next_index(len: usize, cur: usize) -> usize {
-    if len == 0 {
-        0
-    } else {
-        (cur + 1) % len
-    }
+    if len == 0 { 0 } else { (cur + 1) % len }
 }
 
 fn prev_index(len: usize, cur: usize) -> usize {
-    if len == 0 {
-        0
-    } else {
-        (cur + len - 1) % len
-    }
+    if len == 0 { 0 } else { (cur + len - 1) % len }
 }
 
 enum TrackOutcome {
@@ -356,7 +348,7 @@ fn play_track(
             Ok(_) => {}
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                return TrackOutcome::Command(MusicCommand::Shutdown)
+                return TrackOutcome::Command(MusicCommand::Shutdown);
             }
         }
         match dec.next_chunk(CHUNK_FRAMES) {

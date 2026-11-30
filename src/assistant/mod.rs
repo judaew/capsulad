@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::{spawn_blocking, JoinError};
+use tokio::task::{JoinError, spawn_blocking};
 
 use crate::anim::model::Animation;
 use crate::assistant::intents::AssistantAction;
@@ -30,11 +30,11 @@ use crate::config::Config;
 use crate::daemon::actions::SND_LISTENING_START;
 use crate::daemon::led_manager::{LedManager, LedOwner};
 use crate::error::{CapError, CapResult};
+use crate::player::SoundsLaneControl;
 use crate::player::commands::{MusicCommand, SoundRequest};
 use crate::player::music::MusicStatusProbe;
-use crate::player::SoundsLaneControl;
 
-pub use config::{load_keys, AssistantKeys};
+pub use config::{AssistantKeys, load_keys};
 pub use history::{History, Message};
 
 /// Short spoken English, no markup or digits.
@@ -440,7 +440,7 @@ async fn conversation(
             };
         }
         audio::CaptureOutcome::Cancelled => {
-            return Err(CapError::Other("assistant cancelled".into()))
+            return Err(CapError::Other("assistant cancelled".into()));
         }
     };
     let peak = samples
@@ -727,16 +727,20 @@ mod tests {
 
     #[test]
     fn resumes_only_local_music_that_was_playing() {
-        assert!(MusicStatus {
-            playing: true,
-            paused: false,
-        }
-        .is_playing());
-        assert!(!MusicStatus {
-            playing: true,
-            paused: true,
-        }
-        .is_playing());
+        assert!(
+            MusicStatus {
+                playing: true,
+                paused: false,
+            }
+            .is_playing()
+        );
+        assert!(
+            !MusicStatus {
+                playing: true,
+                paused: true,
+            }
+            .is_playing()
+        );
         assert!(!MusicStatus::default().is_playing());
     }
 

@@ -131,7 +131,7 @@ impl AmbientLight {
             Err(e) => {
                 return Err(CapError::AmbientLight(format!(
                     "read {INTEGRATION_TIME_FILE}: {e}"
-                )))
+                )));
             }
         };
         text.trim()

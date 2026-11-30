@@ -21,8 +21,8 @@
 //! BlueALSA `a2dp-aac.c` / `rtp.c`, MediaInfo `File_Aac_Main.cpp`.
 
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use symphonia::core::audio::layouts;
@@ -444,7 +444,7 @@ fn parse_stream_mux_config(r: &mut BitReader<'_>) -> CapResult<MuxConfig> {
         other => {
             return Err(decode_err(&format!(
                 "unsupported LATM frameLengthType {other}"
-            )))
+            )));
         }
     };
     let streams = vec![vec![StreamInfo {
