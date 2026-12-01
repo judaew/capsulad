@@ -79,10 +79,7 @@ pub fn keep_mic_warm(
     while !stop.load(Ordering::SeqCst) {
         rec.read(&mut buf)?;
         if let Some(watcher) = wake.as_mut() {
-            samples.clear();
-            for chunk in buf.chunks_exact(2) {
-                samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
-            }
+            crate::audio::pcm::decode_le_i16(&buf, &mut samples);
             watcher.feed(&samples);
         }
     }
@@ -191,6 +188,7 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
     };
     let mut record = PulseRecord::open(cfg, spec, &cfg.assistant_mic_source)?;
     let mut bytes = vec![0u8; CHUNK_FRAMES * 2];
+    let mut frame = Vec::with_capacity(CHUNK_FRAMES);
     let mut pre_roll: VecDeque<i16> = VecDeque::with_capacity(CAPTURE_RATE as usize / 5);
     let mut vad = VadTracker::new(cfg.assistant_vad_threshold, cfg.assistant_silence_ms);
     let start = Instant::now();
@@ -228,10 +226,7 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
         }
         record.read(&mut bytes)?;
 
-        let mut frame = Vec::with_capacity(CHUNK_FRAMES);
-        for chunk in bytes.chunks_exact(2) {
-            frame.push(i16::from_le_bytes([chunk[0], chunk[1]]));
-        }
+        crate::audio::pcm::decode_le_i16(&bytes, &mut frame);
         let level_rms = rms(&frame);
         publish_level(level, level_rms);
 
@@ -243,13 +238,13 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
         }
         match decision {
             VadResult::Waiting => {
-                pre_roll.extend(frame);
+                pre_roll.extend(frame.iter().copied());
                 while pre_roll.len() > CAPTURE_RATE as usize / 5 {
                     pre_roll.pop_front();
                 }
                 continue;
             }
-            VadResult::Speech => pre_roll.extend(frame),
+            VadResult::Speech => pre_roll.extend(frame.iter().copied()),
             VadResult::End => {
                 let min_reached = match speech_started {
                     Some(at) => at.elapsed() >= min_listen,
@@ -261,7 +256,7 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
                 }
                 // Keep the minimum listening window open: the user may still
                 // continue the phrase, and the VAD can reopen on new speech.
-                pre_roll.extend(frame);
+                pre_roll.extend(frame.iter().copied());
             }
         }
     }
@@ -279,11 +274,11 @@ pub fn capture(cfg: &Config, level: &AtomicU32, cancel: &AtomicBool) -> CapResul
 /// Decode and play the TTS MP3, publishing RMS for the listening animation.
 pub fn play_answer(
     cfg: &Config,
-    mp3: &[u8],
+    mp3: Vec<u8>,
     level: &AtomicU32,
     cancel: &AtomicBool,
 ) -> CapResult<()> {
-    let source = symphonia::core::io::ReadOnlySource::new(std::io::Cursor::new(mp3.to_vec()));
+    let source = symphonia::core::io::ReadOnlySource::new(std::io::Cursor::new(mp3));
     let mut decoder = Decoder::open_source(Box::new(source), "assistant.mp3")?;
     let spec = decoder.spec();
     let pa = match PulseSimple::open_on_device(

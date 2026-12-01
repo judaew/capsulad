@@ -30,38 +30,8 @@ struct Args {
 }
 
 pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
-    let args: Args = clap::Parser::parse_from(argv);
-    crate::logging::init("warn");
-    install_signal_exit();
-    let cfg = match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("touchctl: config error: {e}");
-            return 2;
-        }
-    };
-    if let Err(e) = run_cmd(&cfg, args) {
-        eprintln!("touchctl: {e}");
-        return 1;
-    }
-    0
-}
-
-/// Ctrl-C / SIGTERM must terminate the tool immediately (device report
-/// 2026-11-21: without an explicit handler the process survived ^C when run
-/// in an environment that ignores SIGINT, and the only way out was ps+kill).
-/// The reader threads own no global state worth flushing, so an
-/// async-signal-safe `_exit` is the correct, race-free exit.
-extern "C" fn on_signal(_sig: libc::c_int) {
-    // 130 = 128 + SIGINT, mirrors shell convention.
-    unsafe { libc::_exit(130) };
-}
-
-fn install_signal_exit() {
-    unsafe {
-        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-    }
+    crate::tools::install_exit_on_signal();
+    crate::tools::run_with_config(argv, "warn", "touchctl", "touchctl: ", run_cmd)
 }
 
 fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
@@ -89,18 +59,18 @@ fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
                 disc.mic.is_some()
             ),
         }
-        if let Some(t) = &disc.touch {
-            if let Some(a) = t.axes {
-                println!(
-                    "axes raw: x {}..{} y {}..{}",
-                    a.x_min, a.x_max, a.y_min, a.y_max
-                );
-                let s = a.swapped();
-                println!(
-                    "axes swapped: x {}..{} y {}..{}",
-                    s.x_min, s.x_max, s.y_min, s.y_max
-                );
-            }
+        if let Some(t) = &disc.touch
+            && let Some(a) = t.axes
+        {
+            println!(
+                "axes raw: x {}..{} y {}..{}",
+                a.x_min, a.x_max, a.y_min, a.y_max
+            );
+            let s = a.swapped();
+            println!(
+                "axes swapped: x {}..{} y {}..{}",
+                s.x_min, s.x_max, s.y_min, s.y_max
+            );
         }
     }
 

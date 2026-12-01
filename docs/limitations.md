@@ -9,9 +9,9 @@ the project, and the remaining technical debt with a plan for simplification.
 
 ## v1 boundaries (deliberate choices)
 
-- Wake word is optional and disabled by default. Model files are supplied by
-  the operator and are never bundled or downloaded. Without them, the assistant
-  works only with `long_press`.
+- Wake word is enabled by default but model files are supplied by the operator
+  and never bundled or downloaded. A missing model disables only the wake word
+  trigger; the assistant still works with `long_press`.
 - Only A2DP AAC-LC is supported. SBC (XQ), aptX (HD), LADC, and OEM codecs are
   not implemented; the PulseAudio Bluetooth module (with SBC) and loopback
   are deliberately not loaded.

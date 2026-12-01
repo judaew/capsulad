@@ -25,20 +25,7 @@ struct Args {
 }
 
 pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
-    let args: Args = clap::Parser::parse_from(argv);
-    crate::logging::init("warn");
-    let cfg = match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("capplay: config error: {e}");
-            return 2;
-        }
-    };
-    if let Err(e) = run_cmd(&cfg, args) {
-        eprintln!("capplay: {e}");
-        return 1;
-    }
-    0
+    crate::tools::run_with_config(argv, "warn", "capplay", "capplay: ", run_cmd)
 }
 
 fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
@@ -97,8 +84,7 @@ fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
 }
 
 fn to_i16(bytes: &[u8]) -> Vec<i16> {
-    bytes
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect()
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    crate::audio::pcm::decode_le_i16(bytes, &mut out);
+    out
 }

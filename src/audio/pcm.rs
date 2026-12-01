@@ -4,6 +4,19 @@
 
 use crate::error::{CapError, CapResult};
 
+/// Overwrite `out` with little-endian s16 samples from `bytes`.
+/// Odd trailing bytes are ignored, matching `chunks_exact(2)`.
+pub fn decode_le_i16(bytes: &[u8], out: &mut Vec<i16>) {
+    out.clear();
+    out.extend(
+        bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| i16::from_le_bytes([c[0], c[1]])),
+    );
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PcmSpec {
     pub rate: u32,

@@ -4,8 +4,8 @@
 //! never turn off LEDs of a newer animation.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::anim::model::Animation;
 use crate::anim::player::{CancelToken, PlaybackEvent, play_sync};
@@ -57,7 +57,109 @@ struct ActiveRun {
     owner: LedOwner,
     generation: u64,
     cancel: CancelToken,
-    off_after_gen: Option<(u64, std::thread::JoinHandle<()>)>,
+}
+
+/// One reusable `led-off-timer` thread instead of a thread per scheduled turn-off.
+struct OffScheduler {
+    state: Mutex<OffState>,
+    condvar: Condvar,
+}
+
+struct OffState {
+    job: Option<OffJob>,
+}
+
+struct OffJob {
+    due: Instant,
+    /// Generation bound at scheduling time; `None` means no active run then.
+    bound: Option<(u64, CancelToken)>,
+}
+
+impl OffScheduler {
+    fn new(
+        leds: Arc<Leds>,
+        notify_tx: std::sync::mpsc::Sender<LedNotify>,
+        run: Arc<Mutex<Option<ActiveRun>>>,
+    ) -> Arc<OffScheduler> {
+        let scheduler = Arc::new(OffScheduler {
+            state: Mutex::new(OffState { job: None }),
+            condvar: Condvar::new(),
+        });
+        let worker = scheduler.clone();
+        std::thread::Builder::new()
+            .name("led-off-timer".into())
+            .spawn(move || worker.run(leds, notify_tx, run))
+            .expect("spawn led off timer");
+        scheduler
+    }
+
+    fn schedule(&self, ms: u64, bound: Option<(u64, CancelToken)>) {
+        let mut state = self.state.lock().expect("off timer lock");
+        state.job = Some(OffJob {
+            due: Instant::now() + Duration::from_millis(ms),
+            bound,
+        });
+        self.condvar.notify_one();
+    }
+
+    fn run(
+        self: Arc<Self>,
+        leds: Arc<Leds>,
+        notify_tx: std::sync::mpsc::Sender<LedNotify>,
+        run: Arc<Mutex<Option<ActiveRun>>>,
+    ) {
+        let mut state = self.state.lock().expect("off timer lock");
+        loop {
+            let wait = match state.job.as_ref() {
+                None => {
+                    state = self.condvar.wait(state).expect("off timer condvar");
+                    continue;
+                }
+                Some(job) => job.due.saturating_duration_since(Instant::now()),
+            };
+            if !wait.is_zero() {
+                let (guard, timeout) = self
+                    .condvar
+                    .wait_timeout(state, wait)
+                    .expect("off timer condvar");
+                state = guard;
+                if !timeout.timed_out() {
+                    continue;
+                }
+            }
+            let job = state.job.take().expect("off job present");
+            drop(state);
+
+            if off_should_fire(&job, &run) {
+                if let Some((_, cancel)) = &job.bound {
+                    cancel.cancel();
+                }
+                let generation = job.bound.as_ref().map(|(g, _)| *g).unwrap_or(0);
+                let mut guard = run.lock().expect("led run lock");
+                if guard.as_ref().is_some_and(|r| r.generation == generation) {
+                    *guard = None;
+                }
+                drop(guard);
+                let _ = leds.off();
+                let _ = notify_tx.send(LedNotify::OffAfterFired { generation });
+            }
+
+            state = self.state.lock().expect("off timer lock");
+        }
+    }
+}
+
+fn off_should_fire(job: &OffJob, run: &Arc<Mutex<Option<ActiveRun>>>) -> bool {
+    let now_active = run
+        .lock()
+        .expect("led run lock")
+        .as_ref()
+        .map(|r| r.generation);
+    match (&job.bound, now_active) {
+        (Some((bound_gen, _)), Some(active_gen)) if *bound_gen == active_gen => true,
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 pub struct LedManager {
@@ -68,17 +170,21 @@ pub struct LedManager {
     pending_volume: Arc<Mutex<Option<FrameColors>>>,
     notify_tx: std::sync::mpsc::Sender<LedNotify>,
     generation: AtomicU64,
+    off_timer: Arc<OffScheduler>,
 }
 
 impl LedManager {
     /// Create the manager; notifications are forwarded into `notify_tx`.
     pub fn new(leds: Arc<Leds>, notify_tx: std::sync::mpsc::Sender<LedNotify>) -> Arc<LedManager> {
+        let run = Arc::new(Mutex::new(None));
+        let off_timer = OffScheduler::new(leds.clone(), notify_tx.clone(), run.clone());
         Arc::new(LedManager {
             leds,
-            run: Arc::new(Mutex::new(None)),
+            run,
             pending_volume: Arc::new(Mutex::new(None)),
             notify_tx,
             generation: AtomicU64::new(1),
+            off_timer,
         })
     }
 
@@ -96,7 +202,7 @@ impl LedManager {
     ) {
         self.arbitrate(
             owner,
-            |leds, _generation, _notify_tx, cancel, on_end| {
+            |leds, cancel, on_end| {
                 // Dedicated thread per run (spec 10.4: cancellation token based).
                 let leds2 = leds.clone();
                 let cancel2 = cancel.clone();
@@ -105,10 +211,10 @@ impl LedManager {
                     .name(format!("led-{:?}", owner).to_lowercase())
                     .spawn(move || {
                         let ev = play_sync(&anim, &leds2, loop_flag, &cancel2);
-                        if let Ok(mut guard) = on_end.lock() {
-                            if let Some(cb) = guard.take() {
-                                cb(ev);
-                            }
+                        if let Ok(mut guard) = on_end.lock()
+                            && let Some(cb) = guard.take()
+                        {
+                            cb(ev);
                         }
                     })
                     .expect("spawn led run");
@@ -126,7 +232,7 @@ impl LedManager {
         }
         self.arbitrate(
             owner,
-            |leds, _gen, _tx, cancel, on_end| {
+            |leds, cancel, on_end| {
                 let leds = leds.clone();
                 let anim = anim.clone();
                 let cancel = cancel.clone();
@@ -142,10 +248,10 @@ impl LedManager {
                             std::thread::sleep(Duration::from_millis(20));
                         }
                         let _ = leds.off();
-                        if let Ok(mut guard) = on_end.lock() {
-                            if let Some(cb) = guard.take() {
-                                cb(PlaybackEvent::Cancelled);
-                            }
+                        if let Ok(mut guard) = on_end.lock()
+                            && let Some(cb) = guard.take()
+                        {
+                            cb(PlaybackEvent::Cancelled);
                         }
                     })
                     .expect("spawn dynamic led run");
@@ -162,9 +268,6 @@ impl LedManager {
             if cur.as_ref().is_some_and(|r| r.owner == owner) {
                 if let Some(run) = cur.take() {
                     run.cancel.cancel();
-                    if let Some((_g, h)) = run.off_after_gen {
-                        drop(h);
-                    }
                     let _ = self.notify_tx.send(LedNotify::Cancelled {
                         owner: run.owner,
                         generation: run.generation,
@@ -182,32 +285,13 @@ impl LedManager {
         }
     }
 
-    /// Show a static frame (volume indicator / instant effects). `hold_ms`
-    /// bounds how long the frame stays before being handed off; the daemon
-    /// schedules follow-ups.
-    pub fn show_frame(&self, owner: LedOwner, frame: FrameColors, hold_ms: Option<u64>) {
+    /// Show a static frame (volume indicator / instant effects).
+    /// Ownership is released by `off_after` / `clear_owner`, not a helper thread.
+    pub fn show_frame(&self, owner: LedOwner, frame: FrameColors) {
         self.arbitrate(
             owner,
-            |leds, _gen, _tx, cancel, on_end| {
-                let leds = leds.clone();
-                let cancel = cancel.clone();
-                let on_end = Arc::new(Mutex::new(Some(on_end)));
-                std::thread::Builder::new()
-                    .name(format!("led-frame-{:?}", owner).to_lowercase())
-                    .spawn(move || {
-                        let _ = leds.set_frame(&frame);
-                        let deadline = std::time::Instant::now()
-                            + Duration::from_millis(hold_ms.unwrap_or(u64::MAX / 2));
-                        while std::time::Instant::now() < deadline && !cancel.is_cancelled() {
-                            std::thread::sleep(Duration::from_millis(20));
-                        }
-                        if let Ok(mut guard) = on_end.lock() {
-                            if let Some(cb) = guard.take() {
-                                cb(PlaybackEvent::Finished);
-                            }
-                        }
-                    })
-                    .expect("spawn led frame");
+            |leds, _cancel, _on_end| {
+                let _ = leds.set_frame(&frame);
             },
             None,
         );
@@ -222,15 +306,15 @@ impl LedManager {
             .expect("led run lock")
             .as_ref()
             .map(|r| r.owner);
-        if let Some(cur) = current {
-            if cur.priority() < LedOwner::Volume.priority() {
-                // Higher-priority run active: remember only the latest.
-                *self.pending_volume.lock().expect("pending lock") = Some(frame);
-                return;
-            }
+        if let Some(cur) = current
+            && cur.priority() < LedOwner::Volume.priority()
+        {
+            // Higher-priority run active: remember only the latest.
+            *self.pending_volume.lock().expect("pending lock") = Some(frame);
+            return;
         }
         // Volume frames show until the rotate-end off timer replaces them.
-        self.show_frame(LedOwner::Volume, frame, None);
+        self.show_frame(LedOwner::Volume, frame);
     }
 
     /// Generation-bound LED off timer (spec 16.4): turn the LEDs off after
@@ -251,43 +335,7 @@ impl LedManager {
                 .filter(|r| r.owner == owner)
                 .map(|r| (r.generation, r.cancel.clone()))
         };
-        let leds = self.leds.clone();
-        let tx = self.notify_tx.clone();
-        let run_state = self.run.clone();
-        std::thread::Builder::new()
-            .name("led-off-timer".into())
-            .spawn(move || {
-                std::thread::sleep(Duration::from_millis(ms));
-                let now_active = run_state
-                    .lock()
-                    .expect("led run lock")
-                    .as_ref()
-                    .map(|r| r.generation);
-                let should_fire = match (&bound, now_active) {
-                    // Same run still active: stop it, clear ownership, off.
-                    (Some((bound_gen, cancel)), Some(active_gen)) if *bound_gen == active_gen => {
-                        cancel.cancel();
-                        let mut guard = run_state.lock().expect("led run lock");
-                        if guard.as_ref().is_some_and(|r| r.generation == *bound_gen) {
-                            *guard = None;
-                        }
-                        true
-                    }
-                    // Nothing was active at scheduling and nothing started
-                    // since: plain off (harmless if already dark).
-                    (None, None) => true,
-                    _ => false,
-                };
-                if !should_fire {
-                    tracing::debug!("off_after timer superseded by newer animation");
-                    return;
-                }
-                let _ = leds.off();
-                let _ = tx.send(LedNotify::OffAfterFired {
-                    generation: bound.as_ref().map(|(g, _)| *g).unwrap_or(0),
-                });
-            })
-            .expect("spawn off timer");
+        self.off_timer.schedule(ms, bound);
     }
 
     /// Immediate off (explicit requests only).
@@ -298,13 +346,7 @@ impl LedManager {
     fn arbitrate(
         &self,
         owner: LedOwner,
-        start: impl FnOnce(
-            &Arc<Leds>,
-            u64,
-            &std::sync::mpsc::Sender<LedNotify>,
-            CancelToken,
-            Box<dyn FnOnce(PlaybackEvent) + Send + 'static>,
-        ),
+        start: impl FnOnce(&Arc<Leds>, CancelToken, Box<dyn FnOnce(PlaybackEvent) + Send + 'static>),
         off_after_ms: Option<u64>,
     ) {
         let generation = self.next_generation();
@@ -319,18 +361,12 @@ impl LedManager {
         if let Some(active) = cur.take() {
             if owner.priority() > active.owner.priority() {
                 // New request is LOWER priority: keep the active run.
-                if owner == LedOwner::Volume {
-                    // handled by volume_frame before reaching here
-                }
                 *cur = Some(active); // restore
                 return;
             }
             // Preempt: cancel the run; its off_after timer self-guards by
             // generation (spec 16.4).
             active.cancel.cancel();
-            if let Some((_g, h)) = active.off_after_gen {
-                drop(h); // detach; the timer checks the generation
-            }
             let _ = notify_tx.send(LedNotify::Cancelled {
                 owner: active.owner,
                 generation: active.generation,
@@ -366,48 +402,19 @@ impl LedManager {
             });
         });
         // Register the active run first (so off_after sees the new generation).
-        let off_after_gen = off_after_ms.map(|ms| {
-            let leds2 = leds.clone();
-            let tx3 = notify_tx.clone();
-            let gen3 = generation;
-            let cancel3 = cancel.clone();
-            let run_state = self.run.clone();
-            let h = std::thread::Builder::new()
-                .name("led-off-after".into())
-                .spawn(move || {
-                    std::thread::sleep(Duration::from_millis(ms));
-                    let fresh = run_state
-                        .lock()
-                        .expect("led run lock")
-                        .as_ref()
-                        .map(|r| r.generation);
-                    if fresh != Some(gen3) {
-                        return; // superseded (spec 16.4)
-                    }
-                    // Clear ownership too: leaving a stale `ActiveRun` would
-                    // keep blocking every lower-priority effect after the
-                    // animation has already been turned off.
-                    cancel3.cancel();
-                    let mut guard = run_state.lock().expect("led run lock");
-                    if guard.as_ref().is_some_and(|r| r.generation == gen3) {
-                        *guard = None;
-                    }
-                    drop(guard);
-                    let _ = leds2.off();
-                    let _ = tx3.send(LedNotify::OffAfterFired { generation: gen3 });
-                })
-                .expect("spawn off_after");
-            (generation, h)
-        });
         *cur = Some(ActiveRun {
             owner,
             generation,
             cancel: cancel.clone(),
-            off_after_gen,
         });
         drop(cur);
 
-        start(&leds, generation, &notify_tx, cancel, on_end);
+        start(&leds, cancel, on_end);
+
+        // `off_after_ms` shares the single scheduler; no per-animation timer thread.
+        if let Some(ms) = off_after_ms {
+            self.off_after(owner, ms);
+        }
     }
 
     /// Watcher loop for deferred volume frames (call in a background thread).
@@ -423,7 +430,7 @@ impl LedManager {
             if idle {
                 let pending = self.pending_volume.lock().expect("pending lock").take();
                 if let Some(frame) = pending {
-                    self.show_frame(LedOwner::Volume, frame, None);
+                    self.show_frame(LedOwner::Volume, frame);
                     self.off_after(LedOwner::Volume, volume_off_ms);
                     let _ = self.notify_tx.send(LedNotify::DeferredApplied);
                 }

@@ -87,7 +87,7 @@ fn parse_frames(file: &str, raw: Vec<RawFrame>) -> CapResult<Animation> {
         colors.push(c);
     }
 
-    let mut frames: Vec<Frame> = match schema {
+    let frames: Vec<Frame> = match schema {
         Schema::Seconds => {
             let mut out: Vec<Frame> = Vec::with_capacity(raw.len());
             for (i, f) in raw.iter().enumerate() {
@@ -100,11 +100,10 @@ fn parse_frames(file: &str, raw: Vec<RawFrame>) -> CapResult<Animation> {
                 });
             }
             // Unsorted frames: sort with warning (consistent policy, spec 10.2.5).
-            let original_starts: Vec<Duration> = out.iter().map(|f| f.start).collect();
             let mut sorted = out;
+            let was_sorted = sorted.is_sorted_by_key(|fr| fr.start);
             sorted.sort_by_key(|fr| fr.start);
-            let sorted_starts: Vec<Duration> = sorted.iter().map(|f| f.start).collect();
-            if sorted_starts != original_starts {
+            if !was_sorted {
                 tracing::warn!(file, "frames were unsorted; sorted by 'seconds'");
             }
             // Derive durations from the gap to the next frame (spec 10.2.3).
@@ -152,7 +151,6 @@ fn parse_frames(file: &str, raw: Vec<RawFrame>) -> CapResult<Animation> {
         }
     };
 
-    frames.shrink_to_fit();
     let total = frames
         .iter()
         .map(|f| f.start + f.duration)

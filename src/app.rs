@@ -76,7 +76,7 @@ fn daemon_run(argv: Vec<OsString>) -> i32 {
         .expect("tokio runtime");
     runtime.block_on(async move {
         if args.check {
-            if let Err(e) = crate::daemon::orchestrator::check(&cfg).await {
+            if let Err(e) = crate::daemon::orchestrator::check(&cfg) {
                 eprintln!("capsulad: check failed: {e}");
                 return 1;
             }

@@ -12,6 +12,22 @@ use crate::led::gamma::Gamma;
 use crate::led::mapping::{LedMap, PHYSICAL_CHANNELS};
 use crate::led::{FrameColors, Rgb};
 
+/// Write a brightness value as decimal bytes without allocating.
+fn write_u8_decimal(w: &mut impl Write, value: u8) -> std::io::Result<()> {
+    let mut buf = [0u8; 3];
+    let mut i = buf.len();
+    let mut n = value;
+    loop {
+        i -= 1;
+        buf[i] = b'0' + n % 10;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    w.write_all(&buf[i..])
+}
+
 /// Physical write sink. Implementations must tolerate per-channel failures
 /// without giving up on the rest of the frame (spec 9.7).
 pub trait FrameSink: Send {
@@ -74,26 +90,19 @@ impl SysfsSink {
 impl FrameSink for SysfsSink {
     fn write_frame(&mut self, physical: &[u8; PHYSICAL_CHANNELS]) -> CapResult<()> {
         let mut failed = 0;
-        let maxes = self.max_brightness.clone();
         for (n, &value) in physical.iter().enumerate() {
-            if let Some(f) = self.files.get_mut(n) {
-                if let Some(f) = f {
-                    let max = maxes.get(n).copied().unwrap_or(255).max(1);
-                    let v = if (value as u32) > max {
-                        max as u8
-                    } else {
-                        value
-                    };
-                    if f.seek(SeekFrom::Start(0))
-                        .and_then(|_| f.write_all(v.to_string().as_bytes()))
-                        .is_err()
-                    {
-                        failed += 1;
-                        tracing::warn!(channel = n, "sysfs brightness write failed");
-                    }
-                } else {
-                    failed += 1;
-                }
+            let Some(f) = self.files.get_mut(n).and_then(|f| f.as_mut()) else {
+                failed += 1;
+                continue;
+            };
+            let max = self.max_brightness.get(n).copied().unwrap_or(255).max(1);
+            let v = value.min(max as u8);
+            if f.seek(SeekFrom::Start(0))
+                .and_then(|_| write_u8_decimal(f, v))
+                .is_err()
+            {
+                failed += 1;
+                tracing::warn!(channel = n, "sysfs brightness write failed");
             }
         }
         if failed > 0 {
@@ -116,16 +125,12 @@ impl FrameSink for SysfsSink {
             .copied()
             .unwrap_or(255)
             .max(1);
-        let v = if (value as u32) > max {
-            max as u8
-        } else {
-            value
-        };
+        let v = value.min(max as u8);
         let Some(f) = self.files.get_mut(channel).and_then(|s| s.as_mut()) else {
             return Err(CapError::Led(format!("channel {channel} not open")));
         };
         f.seek(SeekFrom::Start(0))
-            .and_then(|_| f.write_all(v.to_string().as_bytes()))
+            .and_then(|_| write_u8_decimal(f, v))
             .map_err(|e| CapError::Led(format!("channel {channel} write: {e}")))
     }
 
@@ -258,15 +263,13 @@ impl Leds {
         if index >= crate::led::mapping::GROUPS {
             return Err(CapError::Led(format!("group {index} out of range")));
         }
-        let mut frame: FrameColors = [[0, 0, 0]; crate::led::mapping::GROUPS];
-        frame[index] = rgb;
-        // Write only the 3 physical channels of this group.
-        let phys = self.map.physical_bytes(&frame, &self.gamma);
+        // Write only the 3 physical channels of this group; gamma at the same
+        // single boundary as a full frame (spec 9.4).
         let mut failed = 0;
         {
             let mut sink = self.sink.lock().expect("led sink poisoned");
-            for &ch in self.map.logical_to_physical[index].iter() {
-                if sink.write_channel(ch, phys[ch]).is_err() {
+            for (comp, &ch) in self.map.logical_to_physical[index].iter().enumerate() {
+                if sink.write_channel(ch, self.gamma.apply(rgb[comp])).is_err() {
                     failed += 1;
                 }
             }
@@ -282,17 +285,12 @@ impl Leds {
 
     /// Same color for the 12 ring segments; top unchanged.
     pub fn set_ring(&self, rgb: Rgb) -> CapResult<()> {
-        let mut frame: FrameColors = [[0, 0, 0]; crate::led::mapping::GROUPS];
-        for seg in frame.iter_mut().take(12) {
-            *seg = rgb;
-        }
         // Only write ring channels: render via full frame would zero the top.
         let mut failed = 0;
-        let phys = self.map.physical_bytes(&frame, &self.gamma);
         let mut sink = self.sink.lock().expect("led sink poisoned");
         for slot in self.map.logical_to_physical.iter().take(12) {
-            for &ch in slot.iter() {
-                if sink.write_channel(ch, phys[ch]).is_err() {
+            for (comp, &ch) in slot.iter().enumerate() {
+                if sink.write_channel(ch, self.gamma.apply(rgb[comp])).is_err() {
                     failed += 1;
                 }
             }
@@ -376,20 +374,19 @@ impl Leds {
 fn check_triggers(root: &std::path::Path) {
     for n in 0..PHYSICAL_CHANNELS {
         let trig = root.join(format!("led{}", n + 1)).join("trigger");
-        if let Ok(content) = std::fs::read_to_string(&trig) {
-            if let Some(active) = content
+        if let Ok(content) = std::fs::read_to_string(&trig)
+            && let Some(active) = content
                 .split(' ')
                 .find(|t| t.starts_with('[') && t.ends_with(']'))
-            {
-                let t = active.trim_start_matches('[').trim_end_matches(']');
-                if t != "none" {
-                    tracing::warn!(
-                        channel = n,
-                        trigger = t,
-                        "kernel LED trigger is active; brightness writes may be overridden (S59 sets 'none' on device)"
-                    );
-                    return; // warn once
-                }
+        {
+            let t = active.trim_start_matches('[').trim_end_matches(']');
+            if t != "none" {
+                tracing::warn!(
+                    channel = n,
+                    trigger = t,
+                    "kernel LED trigger is active; brightness writes may be overridden (S59 sets 'none' on device)"
+                );
+                return; // warn once
             }
         }
     }

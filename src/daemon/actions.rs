@@ -8,7 +8,7 @@
 //! Missing/corrupt assets only disable the respective effect with a warning
 //! (spec 16.2 tail).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -51,6 +51,7 @@ pub const SND_MIC_OFF: &str = "05_mic_on_to_mic_off.flac";
 #[derive(Debug, Default)]
 pub struct Assets {
     pub anims: HashMap<&'static str, Arc<Animation>>,
+    sounds: HashSet<String>,
 }
 
 impl Assets {
@@ -72,25 +73,35 @@ impl Assets {
                 }
             }
         }
-        Assets { anims }
+        Assets {
+            anims,
+            sounds: list_sounds(&cfg.asset_dir),
+        }
     }
 
     pub fn anim(&self, name: &str) -> Option<Arc<Animation>> {
         self.anims.get(name).cloned()
     }
 
-    pub fn has_sound(&self, cfg: &Config, name: &str) -> bool {
-        let p = cfg.asset_path(name);
-        match p.try_exists() {
-            Ok(true) => true,
-            Ok(false) => {
-                tracing::warn!(sound = name, "stock sound missing");
-                false
-            }
-            Err(e) => {
-                tracing::warn!(sound = name, error = %e, "stock sound probe failed");
-                false
+    pub fn has_sound(&self, name: &str) -> bool {
+        if self.sounds.contains(name) {
+            true
+        } else {
+            tracing::warn!(sound = name, "stock sound missing");
+            false
+        }
+    }
+}
+
+fn list_sounds(dir: &Path) -> HashSet<String> {
+    let mut sounds = HashSet::new();
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+            if is_file {
+                sounds.insert(entry.file_name().to_string_lossy().into_owned());
             }
         }
     }
+    sounds
 }

@@ -5,7 +5,7 @@
 //! in the cross-compiled image.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,7 @@ use crate::assistant::config::AssistantKeys;
 use crate::assistant::history::Message;
 use crate::config::Config;
 use crate::error::{CapError, CapResult};
+use crate::http::{agent, status_error};
 
 /// Words below this confidence are marked as uncertain for the LLM.
 /// Deepgram recommends 0.65 as a high-precision error detector.
@@ -36,16 +37,6 @@ pub struct AssistantClient {
     stt: ureq::Agent,
     llm: ureq::Agent,
     tts: ureq::Agent,
-}
-
-fn agent(timeout: u64) -> ureq::Agent {
-    let config = ureq::config::Config::builder()
-        .timeout_global(Some(Duration::from_secs(timeout.max(1))))
-        // Keep the response body for 4xx/5xx so the real API error reaches the
-        // log. Keys are never in the body; only the provider's message is.
-        .http_status_as_error(false)
-        .build();
-    ureq::Agent::new_with_config(config)
 }
 
 fn stt_url(cfg: &Config) -> String {
@@ -153,19 +144,6 @@ impl AssistantClient {
         CapError::Other(format!("{context}: {e}"))
     }
 
-    /// Provider diagnostics for a non-2xx response. The body is flattened and
-    /// truncated so a malformed upstream response cannot flood the log.
-    fn status_error(context: &str, status: u16, body: &[u8]) -> CapError {
-        let text = String::from_utf8_lossy(body);
-        let flat: String = text
-            .trim()
-            .chars()
-            .map(|c| if c.is_whitespace() { ' ' } else { c })
-            .take(600)
-            .collect();
-        CapError::Other(format!("{context}: HTTP {status}: {flat}"))
-    }
-
     /// Transcribe a WAV body. `sample_rate` is only used for logging here: it
     /// is already encoded in the WAV header. Empty transcript is a valid (but
     /// unusable) result, handled by the caller. Low-confidence words are
@@ -186,7 +164,7 @@ impl AssistantClient {
             .read_to_vec()
             .map_err(|e| Self::http_error("Deepgram STT body", e))?;
         if !(200..300).contains(&status) {
-            return Err(Self::status_error("Deepgram STT", status, &body));
+            return Err(status_error("Deepgram STT", status, &body, 600));
         }
         let json: serde_json::Value = serde_json::from_slice(&body)?;
         let (text, annotated, request_id) = parse_transcript(&json);
@@ -298,7 +276,7 @@ impl AssistantClient {
             .read_to_vec()
             .map_err(|e| Self::http_error("DeepSeek", e))?;
         if !(200..300).contains(&status) {
-            return Err(Self::status_error("DeepSeek", status, &raw));
+            return Err(status_error("DeepSeek", status, &raw, 600));
         }
         let parsed: ChatResponse = serde_json::from_slice(&raw)?;
         let content = parsed
@@ -332,7 +310,7 @@ impl AssistantClient {
             .read_to_vec()
             .map_err(|e| Self::http_error("Deepgram TTS body", e))?;
         if !(200..300).contains(&status) {
-            return Err(Self::status_error("Deepgram TTS", status, &mp3));
+            return Err(status_error("Deepgram TTS", status, &mp3, 600));
         }
         if mp3.is_empty() {
             return Err(CapError::Other("Deepgram TTS returned no audio".into()));
@@ -437,7 +415,7 @@ mod tests {
 
     #[test]
     fn status_error_flattens_provider_body() {
-        let e = AssistantClient::status_error("DeepSeek", 400, b"{\"error\":\"bad\nvalue\"}");
+        let e = status_error("DeepSeek", 400, b"{\"error\":\"bad\nvalue\"}", 600);
         match e {
             CapError::Other(text) => {
                 assert_eq!(text, "DeepSeek: HTTP 400: {\"error\":\"bad value\"}")

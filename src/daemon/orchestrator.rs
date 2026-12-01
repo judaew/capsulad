@@ -15,7 +15,10 @@ use crate::audio::airplay::{self, AirplayEvent, AirplayService};
 use crate::bluetooth::avrcp::AvrcpCommand;
 use crate::bluetooth::{BluezService, BtCommand, BtEvent};
 use crate::config::Config;
-use crate::daemon::actions::{Assets, SND_VOLUME_TOUCH};
+use crate::daemon::actions::{
+    Assets, SND_BT_CONNECTED, SND_BT_DISCONNECTED, SND_BT_WAITING, SND_LISTENING_START,
+    SND_VOLUME_TOUCH,
+};
 use crate::daemon::event::DaemonEvent;
 use crate::daemon::led_manager::{LedManager, LedNotify, LedOwner};
 use crate::error::{CapError, CapResult};
@@ -47,6 +50,8 @@ struct VolumeState {
     /// Level restored by `unmute`; remembered when `mute` sets volume to zero.
     last_nonzero: Option<u32>,
     pactl_available: bool,
+    /// Last pct successfully applied to PulseAudio; reset when the route changes.
+    last_pulse_applied: Option<u32>,
 }
 
 impl VolumeState {
@@ -59,6 +64,7 @@ impl VolumeState {
             last_sound_step: None,
             last_nonzero: None,
             pactl_available: true,
+            last_pulse_applied: None,
         }
     }
 
@@ -144,7 +150,6 @@ pub struct Orchestrator {
 
     // AirPlay 1 (RAOP) receiver.
     airplay: Option<AirplayService>,
-    airplay_connected: bool,
 
     // Voice assistant (long_press). Keys live only in assistant.env.
     assistant_keys: Option<Arc<AssistantKeys>>,
@@ -324,7 +329,12 @@ impl Orchestrator {
 
         // Music volume is not persisted. Establish the in-memory default on
         // the sink at startup; AVRCP may override it after a BT connection.
-        apply_pulse_volume(volume_state.current, &mut volume_state.pactl_available).await;
+        apply_pulse_volume(
+            volume_state.current,
+            &mut volume_state.pactl_available,
+            &mut volume_state.last_pulse_applied,
+        )
+        .await;
 
         // Keep the hardware mic source unsuspended from startup. Without this
         // the first capture after boot is ~5x quieter and STT returns nothing.
@@ -371,7 +381,6 @@ impl Orchestrator {
             bt_cmds: None,
             led_notify_rx: Some(notify_rx),
             airplay: None,
-            airplay_connected: false,
             assistant_keys,
             assistant_ctx: None,
             assistant_history,
@@ -537,9 +546,6 @@ impl Orchestrator {
                 tracing::warn!(%what, "input device lost; restarting touch subsystem");
                 self.restart_touch();
             }
-            DaemonEvent::RotateEnd => {
-                self.on_rotate_end().await;
-            }
             DaemonEvent::WakeWord => {
                 tracing::info!("wake word trigger");
                 self.trigger_assistant();
@@ -655,7 +661,7 @@ impl Orchestrator {
         tracing::info!("assistant trigger LED acknowledgement started");
         let Some(ctx) = self.assistant_ctx.clone() else {
             // No keys / disabled: keep UI-only feedback.
-            self.play_sound("03_listening_start_touch.flac", false);
+            self.play_sound(SND_LISTENING_START, false);
             return;
         };
 
@@ -678,7 +684,7 @@ impl Orchestrator {
         if let Some(sounds) = &self.sounds {
             sounds.clear();
         }
-        self.play_sound("03_listening_start_touch.flac", false);
+        self.play_sound(SND_LISTENING_START, false);
 
         self.wakeword_active.store(false, Ordering::SeqCst);
         let wake_gate = self.wakeword_active.clone();
@@ -750,7 +756,7 @@ impl Orchestrator {
                 }
             }
             RotatePhase::End => {
-                let _ = self.events_tx.send(DaemonEvent::RotateEnd).await;
+                self.on_rotate_end().await;
             }
         }
     }
@@ -775,13 +781,18 @@ impl Orchestrator {
     /// Apply a gesture volume to the current route.
     async fn apply_volume(&mut self, pct: u32) {
         if self.bt_connected {
-            if let Some(bt) = &self.bt_cmds {
-                if bt.try_send(BtCommand::SetVolume { pct }).is_err() {
-                    tracing::debug!(pct, "BT volume command queue full; skipping frame");
-                }
+            if let Some(bt) = &self.bt_cmds
+                && bt.try_send(BtCommand::SetVolume { pct }).is_err()
+            {
+                tracing::debug!(pct, "BT volume command queue full; skipping frame");
             }
         } else {
-            apply_pulse_volume(pct, &mut self.volume.pactl_available).await;
+            apply_pulse_volume(
+                pct,
+                &mut self.volume.pactl_available,
+                &mut self.volume.last_pulse_applied,
+            )
+            .await;
         }
     }
 
@@ -888,17 +899,20 @@ impl Orchestrator {
         match ev {
             AirplayEvent::ClientConnected { addr } => {
                 tracing::info!(%addr, "AirPlay client connected");
-                self.airplay_connected = true;
             }
             AirplayEvent::ClientDisconnected { addr } => {
                 tracing::info!(%addr, "AirPlay client disconnected");
-                self.airplay_connected = false;
             }
             AirplayEvent::VolumeDb(db) => {
                 let pct = airplay::volume_db_to_pct(db);
                 tracing::debug!(db, pct, "AirPlay volume");
                 self.volume.current = pct;
-                apply_pulse_volume(self.volume.current, &mut self.volume.pactl_available).await;
+                apply_pulse_volume(
+                    self.volume.current,
+                    &mut self.volume.pactl_available,
+                    &mut self.volume.last_pulse_applied,
+                )
+                .await;
                 if self.volume.current == 0 {
                     self.play_anim(LedOwner::Volume, "volume_mute", false, None);
                 } else {
@@ -936,6 +950,7 @@ impl Orchestrator {
             BtEvent::DeviceConnected { path, name } => {
                 tracing::info!(%path, %name, "BT device connected");
                 self.bt_connected = true;
+                self.volume.last_pulse_applied = None;
                 // ACL `Connected` arrives before Just Works finishes. Stop the
                 // waiting visual, but never close the pairing policy here: the
                 // BT service owns the 10 s connect grace and closes the window
@@ -947,18 +962,19 @@ impl Orchestrator {
                     false,
                     self.anim_total_ms("BT_connected"),
                 );
-                self.play_sound("07_bluetooth_connected.flac", false);
+                self.play_sound(SND_BT_CONNECTED, false);
             }
             BtEvent::DeviceDisconnected { path, name } => {
                 tracing::info!(%path, %name, "BT device disconnected");
                 self.bt_connected = false;
+                self.volume.last_pulse_applied = None;
                 self.play_anim(
                     LedOwner::BtEvent,
                     "BT_disconnected",
                     false,
                     self.anim_total_ms("BT_disconnected"),
                 );
-                self.play_sound("08_bluetooth_disconnected.flac", false);
+                self.play_sound(SND_BT_DISCONNECTED, false);
             }
             BtEvent::PairingWindowClosed { timed_out } => {
                 tracing::info!(timed_out, "pairing window closed");
@@ -977,6 +993,7 @@ impl Orchestrator {
             BtEvent::BluetoothdLost => {
                 tracing::warn!("bluetoothd lost; service reconnecting");
                 self.bt_connected = false;
+                self.volume.last_pulse_applied = None;
             }
             BtEvent::A2dpActive(active) => {
                 tracing::info!(active, "A2DP transport");
@@ -987,7 +1004,12 @@ impl Orchestrator {
                 // authority for its own music volume.
                 tracing::info!(pct, "BT absolute volume");
                 self.volume.current = pct.clamp(0, 100);
-                apply_pulse_volume(self.volume.current, &mut self.volume.pactl_available).await;
+                apply_pulse_volume(
+                    self.volume.current,
+                    &mut self.volume.pactl_available,
+                    &mut self.volume.last_pulse_applied,
+                )
+                .await;
                 if self.volume.current == 0 {
                     self.play_anim(LedOwner::Volume, "volume_mute", false, None);
                 } else {
@@ -1029,7 +1051,7 @@ impl Orchestrator {
     async fn start_pairing(&mut self) {
         // Sounds: intro FIFO (spec 14.4): pairing intro then waiting.
         self.play_sound(crate::daemon::actions::SND_BT_INTRO, false);
-        self.play_sound("bluetooth_waiting.flac", false);
+        self.play_sound(SND_BT_WAITING, false);
         // LEDs: BT_intro once, then BT_waiting loop (spec 16.2). The manager
         // now releases ownership on `Finished`, so the lower-priority waiting
         // run is no longer dropped while the intro still "owns" the LEDs.
@@ -1051,12 +1073,12 @@ impl Orchestrator {
         }
         self.pairing_wait_pending = false;
         self.play_anim(LedOwner::PairingWaiting, "BT_waiting", true, None);
-        if let Some(bt) = &self.bt_cmds {
-            if let Err(e) = bt.try_send(BtCommand::PairingOn {
+        if let Some(bt) = &self.bt_cmds
+            && let Err(e) = bt.try_send(BtCommand::PairingOn {
                 timeout: Duration::from_secs(self.cfg.pairing_timeout_s),
-            }) {
-                tracing::warn!(error = %e, "pairing window command rejected");
-            }
+            })
+        {
+            tracing::warn!(error = %e, "pairing window command rejected");
         }
     }
 
@@ -1112,7 +1134,7 @@ impl Orchestrator {
             tracing::debug!(sound = name, "sounds lane unavailable; sound skipped");
             return;
         };
-        if !self.assets.has_sound(&self.cfg, name) {
+        if !self.assets.has_sound(name) {
             return;
         }
         let req = if coalesce {
@@ -1189,18 +1211,21 @@ impl Orchestrator {
 /// Apply sink volume via `pactl set-sink-volume @DEFAULT_SINK@ N%`
 /// (spec 12.6): Command (no shell), exit status checked, errors logged but
 /// never fatal; unavailable pactl degrades to `volume control unavailable`.
-async fn apply_pulse_volume(pct: u32, available: &mut bool) {
-    if !*available {
+async fn apply_pulse_volume(pct: u32, available: &mut bool, last_applied: &mut Option<u32>) {
+    let pct = pct.clamp(0, 100);
+    if !*available || *last_applied == Some(pct) {
         return;
     }
-    let pct = pct.clamp(0, 100);
     match tokio::process::Command::new("pactl")
         .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{pct}%")])
         .output()
         .await
     {
-        Ok(out) if out.status.success() => {}
+        Ok(out) if out.status.success() => {
+            *last_applied = Some(pct);
+        }
         Ok(out) => {
+            *last_applied = None;
             let stderr = String::from_utf8_lossy(&out.stderr);
             if stderr.contains("No such file or directory") || stderr.contains("not found") {
                 tracing::warn!("volume control unavailable (pactl failed)");
@@ -1210,6 +1235,7 @@ async fn apply_pulse_volume(pct: u32, available: &mut bool) {
             }
         }
         Err(e) => {
+            *last_applied = None;
             tracing::warn!(error = %e, "volume control unavailable (pactl missing?)");
             *available = false;
         }
@@ -1330,7 +1356,7 @@ fn mpsc_std() -> (StdSender<TouchStreamEvent>, StdReceiver<TouchStreamEvent>) {
 /// LED, input devices and required assets are mandatory: their absence means
 /// the daemon cannot do its job, so `--check` exits non-zero. Assistant keys
 /// are informational — the rest of the speaker still works without them.
-pub async fn check(cfg: &Config) -> CapResult<()> {
+pub fn check(cfg: &Config) -> CapResult<()> {
     let leds = crate::led::Leds::from_config(cfg)
         .map_err(|e| CapError::Config(format!("led subsystem unavailable: {e}")))?;
     println!("led: Ready ({})", leds.describe());
@@ -1359,7 +1385,7 @@ pub async fn check(cfg: &Config) -> CapResult<()> {
         ("mic on", crate::daemon::actions::SND_MIC_ON),
         ("mic off", crate::daemon::actions::SND_MIC_OFF),
     ] {
-        if assets.has_sound(cfg, sound) {
+        if assets.has_sound(sound) {
             println!("sound {label}: present ({sound})");
         } else {
             return Err(CapError::InvalidAsset(

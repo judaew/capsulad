@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::cli;
 use crate::config::Config;
 use crate::led::{AmbientLight, Leds};
 
@@ -55,37 +54,8 @@ enum Cmd {
 }
 
 pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
-    let args: Args = clap::Parser::parse_from(argv);
-    crate::logging::init("info");
-    install_signal_exit();
-    let cfg = match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("config error: {e}");
-            return 2;
-        }
-    };
-    if let Err(e) = run_cmd(&cfg, args) {
-        eprintln!("ledctl: {e}");
-        return 1;
-    }
-    0
-}
-
-/// Ctrl-C / SIGTERM must stop `ledctl light --watch` immediately. As with
-/// `touchctl` (device report 2026-11-21), the shell on the column can hand us
-/// an inherited `SIG_IGN` for SIGINT, so the default action is not enough.
-/// No global state needs flushing; `_exit` is async-signal-safe.
-extern "C" fn on_signal(_sig: libc::c_int) {
-    // 130 = 128 + SIGINT, mirrors shell convention.
-    unsafe { libc::_exit(130) };
-}
-
-fn install_signal_exit() {
-    unsafe {
-        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-    }
+    crate::tools::install_exit_on_signal();
+    crate::tools::run_with_config(argv, "info", "ledctl", "", run_cmd)
 }
 
 fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
@@ -115,20 +85,20 @@ fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {
             }
             leds.set_channel(channel as usize, value)?;
         }
-        Cmd::Ring { color } => leds.set_ring(cli::parse_cli_color(&color)?)?,
+        Cmd::Ring { color } => leds.set_ring(crate::led::parse_color(&color)?)?,
         Cmd::Segment { index, color } => {
             if index > 11 {
                 return Err(crate::error::CapError::Led(format!(
                     "segment {index} out of 0..11"
                 )));
             }
-            leds.set_group(index as usize, cli::parse_cli_color(&color)?)?;
+            leds.set_group(index as usize, crate::led::parse_color(&color)?)?;
         }
-        Cmd::Top { color } => leds.set_top(cli::parse_cli_color(&color)?)?,
-        Cmd::All { color } => leds.set_all(cli::parse_cli_color(&color)?)?,
+        Cmd::Top { color } => leds.set_top(crate::led::parse_color(&color)?)?,
+        Cmd::All { color } => leds.set_all(crate::led::parse_color(&color)?)?,
         Cmd::Progress { pct, color } => {
             let c = match color {
-                Some(c) => cli::parse_cli_color(&c)?,
+                Some(c) => crate::led::parse_color(&c)?,
                 None => crate::led::WHITE,
             };
             leds.progress(pct as f64, c)?;

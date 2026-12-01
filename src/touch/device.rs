@@ -146,7 +146,7 @@ pub(crate) fn read_raw_events(file: &Path) -> CapResult<Vec<RawEvent>> {
             "truncated trailing record; treating as clean EOF"
         );
     }
-    for chunk in data[..complete].chunks_exact(RAW_RECORD_SIZE) {
+    for chunk in data[..complete].as_chunks::<RAW_RECORD_SIZE>().0 {
         let sec = i64::from_le_bytes(chunk[0..8].try_into().unwrap());
         let usec = i64::from_le_bytes(chunk[8..16].try_into().unwrap());
         let ty = u16::from_le_bytes(chunk[16..18].try_into().unwrap());

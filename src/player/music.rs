@@ -384,10 +384,10 @@ mod tests {
 
     fn wait_for(probe: &MusicStatusProbe, pred: impl Fn(&MusicStatus) -> bool) -> MusicStatus {
         for _ in 0..40 {
-            if let Some(s) = probe.status() {
-                if pred(&s) {
-                    return s;
-                }
+            if let Some(s) = probe.status()
+                && pred(&s)
+            {
+                return s;
             }
             std::thread::sleep(Duration::from_millis(10));
         }

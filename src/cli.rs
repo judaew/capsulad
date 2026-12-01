@@ -1,11 +1,10 @@
-//! Shared CLI helpers (spec 5.2 `cli`): JSONL formatters, color parsing,
-//! device listing.
+//! Shared CLI helpers (spec 5.2 `cli`): JSONL formatters and device listing.
 
 /// Format a gesture event as a JSON Lines object.
 pub fn gesture_json(g: &crate::touch::Gesture) -> String {
     use crate::touch::{Gesture, RotateDir, RotatePhase};
 
-    let obj = match g {
+    match g {
         Gesture::Tap => r#"{"event":"tap"}"#.into(),
         Gesture::DoubleTap => r#"{"event":"double_tap"}"#.into(),
         Gesture::TripleTap => r#"{"event":"triple_tap"}"#.into(),
@@ -38,8 +37,7 @@ pub fn gesture_json(g: &crate::touch::Gesture) -> String {
                 total = total_deg
             )
         }
-    };
-    obj
+    }
 }
 
 /// Format a mic switch event as a JSON Lines object.
@@ -52,11 +50,6 @@ pub fn mic_json(ev: &crate::touch::mic::MicSwitchEvent) -> String {
         crate::touch::mic::MicState::Off => "off",
     };
     format!(r#"{{"event":"mic","state":"{s}"}}"#)
-}
-
-/// Parse `RRGGBB` / `#RRGGBB` for CLI color arguments.
-pub fn parse_cli_color(s: &str) -> crate::error::CapResult<crate::led::Rgb> {
-    crate::led::parse_color(s)
 }
 
 /// Human-friendly per-gesture text (touchctl --human).

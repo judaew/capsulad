@@ -117,11 +117,6 @@ impl AmbientLight {
         raw as f64 * self.scale
     }
 
-    /// One-shot lux reading.
-    pub fn read_lux(&self) -> CapResult<f64> {
-        Ok(self.lux_from_raw(self.read_raw()?))
-    }
-
     /// Measurement time in seconds, when exposed by the driver.
     pub fn integration_time(&self) -> CapResult<Option<f64>> {
         let path = self.device.join(INTEGRATION_TIME_FILE);

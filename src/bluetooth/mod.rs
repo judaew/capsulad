@@ -183,6 +183,8 @@ pub struct BluezService {
     active_transport: Option<String>,
     /// Shared local mute for the A2DP worker while the assistant answers.
     duck: Arc<AtomicBool>,
+    /// A2DP vs non-A2DP transport cache; UUID is stable per transport path.
+    a2dp_transports: HashMap<String, bool>,
 }
 
 impl BluezService {
@@ -204,6 +206,7 @@ impl BluezService {
             a2dp_workers: HashMap::new(),
             active_transport: None,
             duck,
+            a2dp_transports: HashMap::new(),
         }
     }
 
@@ -297,7 +300,7 @@ impl BluezService {
                         }
                         Err(e) => {
                             attempt += 1;
-                            if attempt == 1 || attempt % 40 == 0 {
+                            if attempt == 1 || attempt.is_multiple_of(40) {
                                 tracing::debug!(transport = %path_wait, attempt, error = %e,
                                     "TryAcquire not ready yet");
                             }
@@ -392,14 +395,13 @@ impl BluezService {
             stop.store(true, Ordering::Relaxed);
             tracing::info!(transport, "stopping A2DP AAC worker");
         }
-        if let Some(conn) = &self.current_conn {
-            if let Ok(proxy) = dbus::MediaTransport1Proxy::builder(conn)
+        if let Some(conn) = &self.current_conn
+            && let Ok(proxy) = dbus::MediaTransport1Proxy::builder(conn)
                 .path(transport)
                 .build()
                 .await
-            {
-                let _ = proxy.release().await;
-            }
+        {
+            let _ = proxy.release().await;
         }
     }
 
@@ -804,15 +806,12 @@ impl BluezService {
         msg: Arc<zbus::message::Message>,
     ) -> Result<(), zbus::Error> {
         let header: Header<'_> = msg.header();
-        let Some(member) = header.member().map(|m| m.to_string()) else {
+        let Some(member) = header.member().map(|m| m.as_str()) else {
             return Ok(());
         };
-        let iface = header
-            .interface()
-            .map(|i| i.to_string())
-            .unwrap_or_default();
+        let iface = header.interface().map(|i| i.as_str()).unwrap_or_default();
         let body = msg.body();
-        match (iface.as_str(), member.as_str()) {
+        match (iface, member) {
             ("org.freedesktop.DBus.Properties", "PropertiesChanged") => {
                 let Ok((changed_iface, props, _invalidated)) = body.deserialize::<(
                     String,
@@ -821,7 +820,7 @@ impl BluezService {
                 )>() else {
                     return Ok(());
                 };
-                let sender_path = header.path().map(|p| p.to_string()).unwrap_or_default();
+                let sender_path = header.path().map(|p| p.as_str()).unwrap_or_default();
                 // Device connect/disconnect events (spec 16.2).
                 if changed_iface == "org.bluez.Device1" {
                     let connected = props
@@ -832,16 +831,16 @@ impl BluezService {
                             .get("Alias")
                             .or_else(|| props.get("Name"))
                             .and_then(|v| v.downcast_ref::<String>().ok())
-                            .unwrap_or_else(|| sender_path.clone());
+                            .unwrap_or_else(|| sender_path.to_string());
                         let event = if connected {
                             BtEvent::DeviceConnected {
-                                path: sender_path.clone(),
-                                name: name.clone(),
+                                path: sender_path.to_string(),
+                                name,
                             }
                         } else {
                             BtEvent::DeviceDisconnected {
-                                path: sender_path.clone(),
-                                name: name.clone(),
+                                path: sender_path.to_string(),
+                                name,
                             }
                         };
                         // On connect: finish pairing mode (spec 16.2 BT
@@ -886,11 +885,11 @@ impl BluezService {
                         // 0000110b). AVRCP volume transports also emit State
                         // changes (player active/inactive) — those are not
                         // the audio stream.
-                        if transport_is_a2dp(conn, &sender_path).await {
+                        if self.transport_is_a2dp(conn, sender_path).await {
                             let active = state == "active";
                             tracing::info!(transport = %sender_path, state,
                                 "A2DP stream state (capsulad owns the transport)");
-                            self.on_transport_state(conn, &sender_path, state.as_str())
+                            self.on_transport_state(conn, sender_path, state.as_str())
                                 .await;
                             let _ = self.events.send(BtEvent::A2dpActive(active)).await;
                         } else {
@@ -901,7 +900,7 @@ impl BluezService {
                 }
                 self.state
                     .devices
-                    .apply_props_changed(&sender_path, &changed_iface, &props);
+                    .apply_props_changed(sender_path, &changed_iface, &props);
             }
             ("org.freedesktop.DBus.ObjectManager", "InterfacesAdded") => {
                 let Ok((path, interfaces)) = body.deserialize::<(
@@ -957,36 +956,45 @@ impl BluezService {
 /// pattern but carries no audio stream). Failures are WARN — they were
 /// silent debug once and swallowed the whole AVRCP volume chain on the
 /// device (2026-11-21); now visible in the default log level.
-async fn transport_is_a2dp(conn: &zbus::Connection, path: &str) -> bool {
-    let proxy = match crate::bluetooth::dbus::MediaTransport1Proxy::builder(conn)
-        .path(path)
-        .cache_properties(zbus::proxy::CacheProperties::No)
-        .build()
-        .await
-    {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::warn!(transport = %path, error = %e, "cannot build transport proxy");
-            return false;
+impl BluezService {
+    async fn transport_is_a2dp(&mut self, conn: &zbus::Connection, path: &str) -> bool {
+        if let Some(cached) = self.a2dp_transports.get(path) {
+            return *cached;
         }
-    };
-    match proxy.uuid().await {
-        Ok(u) => u == A2DP_SINK_UUID,
-        Err(e) => {
-            tracing::warn!(transport = %path, error = %e, "cannot read transport UUID");
-            false
+        let proxy = match crate::bluetooth::dbus::MediaTransport1Proxy::builder(conn)
+            .path(path)
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+        {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(transport = %path, error = %e, "cannot build transport proxy");
+                return false;
+            }
+        };
+        match proxy.uuid().await {
+            Ok(u) => {
+                let is_a2dp = u == A2DP_SINK_UUID;
+                self.a2dp_transports.insert(path.to_string(), is_a2dp);
+                is_a2dp
+            }
+            Err(e) => {
+                tracing::warn!(transport = %path, error = %e, "cannot read transport UUID");
+                false
+            }
         }
     }
 }
 
 /// Map the gesture's 0..100 percent volume onto BlueZ's 0..127 AVRCP byte.
 fn pct_to_transport_volume(pct: u32) -> u16 {
-    ((pct.clamp(0, 100) as f64 / 100.0) * 127.0).round() as u16
+    ((pct.clamp(0, 100) * 127 + 50) / 100) as u16
 }
 
 /// Map BlueZ's 0..127 AVRCP byte onto the 0..100 UI percentage.
 fn transport_volume_pct(vol: u32) -> u32 {
-    (((vol.min(127)) as f64 / 127.0) * 100.0).round() as u32
+    (vol.min(127) * 100 + 63) / 127
 }
 
 /// Extract the transport volume (0..127) from MediaTransport1 properties.

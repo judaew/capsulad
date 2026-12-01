@@ -565,16 +565,7 @@ async fn conversation(
     // closers end the session: follow-up listening would otherwise keep the
     // assistant LED lit.
     let ends_session = envelope.intent.ends_session();
-    if let Some(action) = envelope.intent.action() {
-        if let Some(tx) = &ctx.actions_tx {
-            let (ack_tx, ack_rx) = oneshot::channel();
-            if tx.send((action, ack_tx)).await.is_err() || ack_rx.await.is_err() {
-                return Err(CapError::Other("assistant action channel closed".into()));
-            }
-            tracing::info!(?action, "assistant device action applied");
-        }
-    }
-    ensure_active(cancel)?;
+    execute_action(ctx, cancel, &envelope.intent).await?;
 
     let reply = match &envelope.intent {
         intents::Intent::Chat { reply } | intents::Intent::Acknowledge { reply } => reply.clone(),
@@ -668,6 +659,36 @@ async fn conversation(
     }
     ensure_active(cancel)?;
 
+    answer_turn(ctx, cancel, &client, &reply).await?;
+    Ok(TurnEnd::Answered { ends_session })
+}
+
+/// Apply any device action before TTS so the device reacts without waiting for
+/// speech synthesis; `ends_session` is decided by the intent itself.
+async fn execute_action(
+    ctx: &AssistantContext,
+    cancel: &AtomicBool,
+    intent: &intents::Intent,
+) -> CapResult<()> {
+    if let Some(action) = intent.action()
+        && let Some(tx) = &ctx.actions_tx
+    {
+        let (ack_tx, ack_rx) = oneshot::channel();
+        if tx.send((action, ack_tx)).await.is_err() || ack_rx.await.is_err() {
+            return Err(CapError::Other("assistant action channel closed".into()));
+        }
+        tracing::info!(?action, "assistant device action applied");
+    }
+    ensure_active(cancel)
+}
+
+/// Speak a non-empty answer and drive `listening.json` from the TTS PCM.
+async fn answer_turn(
+    ctx: &AssistantContext,
+    cancel: &Arc<AtomicBool>,
+    client: &client::AssistantClient,
+    reply: &str,
+) -> CapResult<()> {
     // Answer text exists: stop the thinking loop and drive `listening.json`
     // from the TTS PCM for the rest of the spoken reply.
     ctx.show_listening("answer");
@@ -676,6 +697,7 @@ async fn conversation(
     ctx.clear_sounds();
     ctx.level.store(0, Ordering::SeqCst);
     let client_tts = client.clone();
+    let reply = reply.to_string();
     let mp3 = spawn_blocking(move || client_tts.synthesize(&reply))
         .await
         .map_err(blocking_error)??;
@@ -684,10 +706,10 @@ async fn conversation(
     let cfg = ctx.cfg.clone();
     let level = ctx.level.clone();
     let tts_cancel = cancel.clone();
-    spawn_blocking(move || audio::play_answer(&cfg, &mp3, &level, &tts_cancel))
+    spawn_blocking(move || audio::play_answer(&cfg, mp3, &level, &tts_cancel))
         .await
         .map_err(blocking_error)??;
-    Ok(TurnEnd::Answered { ends_session })
+    Ok(())
 }
 
 fn ensure_active(cancel: &AtomicBool) -> CapResult<()> {

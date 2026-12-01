@@ -25,21 +25,6 @@ impl Axes {
         }
     }
 
-    /// Transformed-space span sizes (normalized 0..1 axes are 1.0).
-    pub fn span(&self) -> (f64, f64) {
-        let s = self.swapped();
-        (
-            (s.x_max - s.x_min).max(1) as f64,
-            (s.y_max - s.y_min).max(1) as f64,
-        )
-    }
-
-    /// Panel "radius" in raw post-transform units: half of the dominant span.
-    pub fn radius(&self) -> f64 {
-        let (sx, sy) = self.span();
-        sx.max(sy) / 2.0
-    }
-
     pub fn validate(&self) -> CapResult<()> {
         if self.x_max <= self.x_min || self.y_max <= self.y_min {
             return Err(CapError::Evdev(format!(

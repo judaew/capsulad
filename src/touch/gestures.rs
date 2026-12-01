@@ -59,20 +59,6 @@ pub enum Gesture {
     },
 }
 
-impl Gesture {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Gesture::Tap => "tap",
-            Gesture::DoubleTap => "double_tap",
-            Gesture::TripleTap => "triple_tap",
-            Gesture::MultiTap { .. } => "multi_tap",
-            Gesture::Swipe { .. } => "swipe",
-            Gesture::LongPress => "long_press",
-            Gesture::Rotate { .. } => "rotate",
-        }
-    }
-}
-
 /// Inner radius of the rotation ring as a fraction of panel radius.
 /// 0.36 * 275 px = 99 px ≈ 1 cm radius (2 cm diameter on the ~5.5 cm panel).
 /// The previous 0.6 R (3.3 cm) swallowed circular gestures whose finger

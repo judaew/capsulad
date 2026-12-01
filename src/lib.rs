@@ -25,6 +25,7 @@
 //! - `daemon`    - event bus, behavior table, LED ownership, volume
 
 mod app;
+mod http;
 mod tools;
 
 pub mod assistant;

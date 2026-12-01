@@ -16,7 +16,7 @@ pub use contact::{
     EV_SYN, RawEvent, SW_MICROPHONE_INSERT, SYN_REPORT,
 };
 pub use device::{TouchPipeline, TouchStreamEvent};
-pub use discovery::{DeviceKind, Discovery, FoundDevice, discover};
+pub use discovery::{DeviceKind, FoundDevice, discover};
 pub use gestures::{Direction, Gesture, GestureConfig, RotateDir, RotatePhase};
 pub use mic::{MicState, MicSwitchEvent, MicTracker};
 pub use session::SessionTracker;

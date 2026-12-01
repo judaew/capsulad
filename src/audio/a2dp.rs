@@ -544,15 +544,15 @@ impl LatmParser {
         let use_same_stream_mux = r.read_bit()?;
         if !use_same_stream_mux {
             let config = parse_stream_mux_config(r)?;
-            if let Some(new_asc) = &config.asc {
-                if self.asc.as_ref() != Some(new_asc) {
-                    tracing::info!(
-                        sample_rate = new_asc.sample_rate,
-                        channels = new_asc.channels,
-                        "AAC stream configuration changed"
-                    );
-                    self.asc = Some(new_asc.clone());
-                }
+            if let Some(new_asc) = &config.asc
+                && self.asc.as_ref() != Some(new_asc)
+            {
+                tracing::info!(
+                    sample_rate = new_asc.sample_rate,
+                    channels = new_asc.channels,
+                    "AAC stream configuration changed"
+                );
+                self.asc = Some(new_asc.clone());
             }
             self.config = Some(config);
         }
@@ -912,7 +912,7 @@ pub fn run_worker(args: A2dpWorkerArgs) -> CapResult<()> {
                 Ok(c) => c,
                 Err(e) => {
                     decode_errors += 1;
-                    if decode_errors <= 3 || decode_errors % 100 == 0 {
+                    if decode_errors <= 3 || decode_errors.is_multiple_of(100) {
                         tracing::warn!(error = %e, "AAC frame decode failed");
                     }
                     continue;

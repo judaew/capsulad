@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::audio::a2dp::AAC_MAX_BITRATE_KBPS;
 use crate::error::{CapError, CapResult};
@@ -522,6 +522,15 @@ fn apply_key(cfg: &mut Config, key: &str, value: &str, source: &str) -> Result<(
     Ok(())
 }
 
+/// Empty override falls back to `fallback`; otherwise use the override.
+fn resolve_path(override_: &Path, fallback: PathBuf) -> PathBuf {
+    if override_.as_os_str().is_empty() {
+        fallback
+    } else {
+        override_.to_path_buf()
+    }
+}
+
 impl Config {
     /// Load config: defaults -> config file -> whitelisted environment.
     /// Invalid values are logged and ignored (safe defaults stay).
@@ -753,48 +762,43 @@ impl Config {
 
     /// Secret file for the assistant. Never commit it; the daemon only reads.
     pub fn assistant_env_file(&self) -> PathBuf {
-        if self.assistant_env_path.as_os_str().is_empty() {
-            self.data_dir.join("config").join("assistant.env")
-        } else {
-            self.assistant_env_path.clone()
-        }
+        resolve_path(
+            &self.assistant_env_path,
+            self.data_dir.join("config").join("assistant.env"),
+        )
     }
 
     /// Editable, non-secret system prompt. Overridable by
     /// `CAPSULA_ASSISTANT_PROMPT_FILE`; an empty value follows `data_dir`.
     pub fn assistant_prompt_file(&self) -> PathBuf {
-        if self.assistant_prompt_file.as_os_str().is_empty() {
-            self.data_dir.join("config").join("assistant_prompt.txt")
-        } else {
-            self.assistant_prompt_file.clone()
-        }
+        resolve_path(
+            &self.assistant_prompt_file,
+            self.data_dir.join("config").join("assistant_prompt.txt"),
+        )
     }
 
     /// Directory with the three ONNX files used by the wake word detector.
     /// Empty config value follows `data_dir`. Models are supplied by the
     /// operator and are never stored in the repository.
     pub fn assistant_wakeword_dir(&self) -> PathBuf {
-        if self.assistant_wakeword_dir.as_os_str().is_empty() {
-            self.data_dir.join("wakeword")
-        } else {
-            self.assistant_wakeword_dir.clone()
-        }
+        resolve_path(&self.assistant_wakeword_dir, self.data_dir.join("wakeword"))
     }
 }
 
 /// Load the system-sounds volume. Music volume is deliberately NOT persisted:
 /// the BT source remembers AVRCP volume, and touch changes stay in memory.
 pub fn load_sys_volume(cfg: &Config) -> u32 {
-    match std::fs::read_to_string(cfg.sys_volume_file()) {
+    let path = cfg.sys_volume_file();
+    match std::fs::read_to_string(&path) {
         Ok(text) => match text.trim().parse::<i64>() {
             Ok(n) if (0..=100).contains(&n) => n as u32,
             Ok(n) => {
-                tracing::warn!(value = n, file = %cfg.sys_volume_file().display(),
+                tracing::warn!(value = n, file = %path.display(),
                     "sys_volume out of range; using default");
                 cfg.sys_volume_default
             }
             Err(_) => {
-                tracing::warn!(file = %cfg.sys_volume_file().display(),
+                tracing::warn!(file = %path.display(),
                     "sys_volume file corrupted; using default");
                 cfg.sys_volume_default
             }

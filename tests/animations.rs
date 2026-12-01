@@ -1,6 +1,6 @@
 //! Animation integration tests (spec 20.2) on real stock assets.
 
-use capsulad::anim::{Schema, frame_at, parse_file, parse_json, seek_index};
+use capsulad::anim::{Schema, parse_file, parse_json, seek_index};
 
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -49,7 +49,7 @@ fn stock_bt_waiting_is_loopable() {
         anim.duration_secs()
     );
     // Loop point: frame at t=0 is the same object as frame 0.
-    let f0 = frame_at(&anim, 0.0).unwrap();
+    let f0 = &anim.frames[seek_index(&anim, 0.0)];
     assert_eq!(f0.start, anim.frames[0].start);
 }
 

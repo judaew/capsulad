@@ -143,7 +143,7 @@ fn parse_npy(data: &[u8], name: &str) -> CapResult<(Vec<usize>, Tensor)> {
         .get(payload_start..payload_start + expected)
         .ok_or_else(|| config_error(format!("{name}: truncated NPY payload")))?;
     let mut values = Vec::with_capacity(shape.iter().product());
-    for chunk in payload.chunks_exact(4) {
+    for chunk in payload.as_chunks::<4>().0 {
         values.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
     }
     let tensor = Tensor::from_shape(&shape, &values).map_err(config_error)?;
@@ -663,7 +663,9 @@ mod tests {
         };
         let raw = std::fs::read(pcm).expect("read test PCM");
         let samples: Vec<i16> = raw
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         let mut detector = MarusiaDetector::load_from_paths(
@@ -675,7 +677,7 @@ mod tests {
             Duration::from_millis(2000),
         )
         .expect("load Marusia model");
-        for chunk in samples.chunks_exact(CHUNK_SAMPLES) {
+        for chunk in samples.as_chunks::<CHUNK_SAMPLES>().0 {
             let floats: Vec<f32> = chunk.iter().map(|s| *s as f32).collect();
             let _ = detector.detect_chunk(&floats).expect("Marusia inference");
             println!("{:.6}", detector.last_score());

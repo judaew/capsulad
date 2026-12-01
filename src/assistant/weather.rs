@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::error::{CapError, CapResult};
+use crate::http::{agent, status_error};
 
 #[derive(Debug, Clone)]
 pub struct WeatherDay {
@@ -198,25 +199,6 @@ impl WeatherCache {
     }
 }
 
-fn agent(timeout: u64) -> ureq::Agent {
-    let config = ureq::config::Config::builder()
-        .timeout_global(Some(Duration::from_secs(timeout.max(1))))
-        .http_status_as_error(false)
-        .build();
-    ureq::Agent::new_with_config(config)
-}
-
-fn status_error(context: &str, status: u16, body: &[u8]) -> CapError {
-    let text = String::from_utf8_lossy(body);
-    let flat: String = text
-        .trim()
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .take(400)
-        .collect();
-    CapError::Other(format!("{context}: HTTP {status}: {flat}"))
-}
-
 fn get_json(agent_: &ureq::Agent, url: &str, context: &str) -> CapResult<Value> {
     let response = agent_
         .get(url)
@@ -228,7 +210,7 @@ fn get_json(agent_: &ureq::Agent, url: &str, context: &str) -> CapResult<Value> 
         .read_to_vec()
         .map_err(|e| CapError::Other(format!("{context} body: {e}")))?;
     if !(200..300).contains(&status) {
-        return Err(status_error(context, status, &body));
+        return Err(status_error(context, status, &body, 400));
     }
     Ok(serde_json::from_slice(&body)?)
 }
@@ -270,15 +252,15 @@ fn parse_forecast(value: &Value) -> WeatherSnapshot {
             });
         }
     }
-    if days.is_empty() {
-        if let Some(code) = value["current"]["weather_code"].as_u64() {
-            let temp = value["current"]["temperature_2m"].as_f64().unwrap_or(0.0);
-            days.push(WeatherDay {
-                code,
-                max: temp,
-                min: temp,
-            });
-        }
+    if days.is_empty()
+        && let Some(code) = value["current"]["weather_code"].as_u64()
+    {
+        let temp = value["current"]["temperature_2m"].as_f64().unwrap_or(0.0);
+        days.push(WeatherDay {
+            code,
+            max: temp,
+            min: temp,
+        });
     }
     WeatherSnapshot { days }
 }

@@ -92,20 +92,7 @@ fn install_signal_handlers() {
 }
 
 pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
-    let args: Args = clap::Parser::parse_from(argv);
-    crate::logging::init("warn");
-    let cfg = match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("animctl: config error: {e}");
-            return 2;
-        }
-    };
-    if let Err(e) = run_cmd(&cfg, args) {
-        eprintln!("animctl: {e}");
-        return 1;
-    }
-    0
+    crate::tools::run_with_config(argv, "warn", "animctl", "animctl: ", run_cmd)
 }
 
 fn run_cmd(cfg: &Config, args: Args) -> crate::error::CapResult<()> {

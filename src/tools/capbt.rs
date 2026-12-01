@@ -60,12 +60,9 @@ enum Cmd {
 pub(crate) fn run(argv: Vec<std::ffi::OsString>) -> i32 {
     let args = Args::parse_from(argv);
     crate::logging::init("warn");
-    let cfg = match Config::load() {
+    let cfg = match crate::tools::load_config_or_exit("capbt: ") {
         Ok(c) => c,
-        Err(e) => {
-            eprintln!("capbt: config error: {e}");
-            return 2;
-        }
+        Err(code) => return code,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

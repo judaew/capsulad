@@ -317,12 +317,11 @@ impl SessionTracker {
                         // >= TAP_REPEAT_GAP_MS counts as another physical tap.
                         // Do this only on the joined path: a longer gap closes
                         // the session and starts a fresh one (presses = 1).
-                        if !was_pressed {
-                            if let Some(last_release) = active.last_release {
-                                if ts.saturating_sub(last_release) >= TAP_REPEAT_GAP_MS {
-                                    active.presses += 1;
-                                }
-                            }
+                        if !was_pressed
+                            && let Some(last_release) = active.last_release
+                            && ts.saturating_sub(last_release) >= TAP_REPEAT_GAP_MS
+                        {
+                            active.presses += 1;
                         }
                         Self::extend(&self.cfg, active, p, &mut out);
                     }

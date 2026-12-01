@@ -71,10 +71,10 @@ impl DeviceMap {
                     }
                     "org.bluez.MediaPlayer1" => {
                         // Remote player attached under the device path.
-                        if let Some(dev) = device_prefix(path_str) {
-                            if let Some(info) = self.devices.get_mut(dev) {
-                                info.player_path = Some(path_str.to_string());
-                            }
+                        if let Some(dev) = device_prefix(path_str)
+                            && let Some(info) = self.devices.get_mut(dev)
+                        {
+                            info.player_path = Some(path_str.to_string());
                         }
                         self.active_player = Some(path_str.to_string());
                     }
@@ -111,10 +111,10 @@ impl DeviceMap {
                     }
                 }
                 "org.bluez.MediaPlayer1" => {
-                    if let Some(dev) = device_prefix(path) {
-                        if let Some(info) = self.devices.get_mut(dev) {
-                            info.player_path = Some(path.to_string());
-                        }
+                    if let Some(dev) = device_prefix(path)
+                        && let Some(info) = self.devices.get_mut(dev)
+                    {
+                        info.player_path = Some(path.to_string());
                     }
                     self.active_player = Some(path.to_string());
                 }
@@ -138,10 +138,10 @@ impl DeviceMap {
                     if self.active_player.as_deref() == Some(path) {
                         self.active_player = None;
                     }
-                    if let Some(dev) = device_prefix(path) {
-                        if let Some(info) = self.devices.get_mut(dev) {
-                            info.player_path = None;
-                        }
+                    if let Some(dev) = device_prefix(path)
+                        && let Some(info) = self.devices.get_mut(dev)
+                    {
+                        info.player_path = None;
                     }
                 }
                 _ => {}

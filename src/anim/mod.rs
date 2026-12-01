@@ -10,4 +10,4 @@ pub(crate) mod timeline;
 pub use model::{Animation, Frame, Schema};
 pub use parser::{parse_file, parse_json};
 pub use player::{CancelToken, PlaybackEvent, play_blocking, play_sync};
-pub use timeline::{frame_at, seek_index};
+pub use timeline::seek_index;

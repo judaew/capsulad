@@ -23,20 +23,6 @@ pub fn seek_index(anim: &Animation, pct: f64) -> usize {
     idx
 }
 
-/// Frame at a concrete timeline position in seconds (used by the volume
-/// seek-mapped effect).
-pub fn frame_at(anim: &Animation, t_secs: f64) -> Option<&crate::anim::model::Frame> {
-    let mut found = None;
-    for f in &anim.frames {
-        if f.start.as_secs_f64() <= t_secs + f64::EPSILON {
-            found = Some(f);
-        } else {
-            break;
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,12 +41,13 @@ mod tests {
     }
 
     #[test]
-    fn frame_at_boundaries() {
+    fn seek_index_boundaries() {
         let a = anim();
-        assert_eq!(frame_at(&a, 0.0).unwrap().colors[0], [0, 0, 0]);
-        assert_eq!(frame_at(&a, 0.4999).unwrap().colors[0], [0, 0, 0]);
-        assert_eq!(frame_at(&a, 0.5).unwrap().colors[0], [0x11, 0x11, 0x11]);
-        assert_eq!(frame_at(&a, 1.5).unwrap().colors[0], [0x22, 0x22, 0x22]);
-        assert!(frame_at(&a, -1.0).is_none());
+        let idx_at = |t: f64| seek_index(&a, t / a.total.as_secs_f64() * 100.0);
+        assert_eq!(a.frames[idx_at(0.0)].colors[0], [0, 0, 0]);
+        assert_eq!(a.frames[idx_at(0.4999)].colors[0], [0, 0, 0]);
+        assert_eq!(a.frames[idx_at(0.5)].colors[0], [0x11, 0x11, 0x11]);
+        assert_eq!(a.frames[idx_at(1.5)].colors[0], [0x22, 0x22, 0x22]);
+        assert_eq!(idx_at(-1.0), 0);
     }
 }
