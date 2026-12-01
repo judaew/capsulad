@@ -1,8 +1,8 @@
 //! Multicall entry point: `capsulad` runs the daemon; `capsulad <tool>` and
 //! `argv[0]` symlinks run the diagnostic tools.
 //!
-//! [`run`] is the only public entry point of the library. Everything below it
-//! is an implementation detail and carries no API-stability guarantee.
+//! [`run`] is the multicall entry point. The monolith keeps no custom IPC;
+//! in-daemon extensions use the stable in-crate stack APIs.
 
 use std::ffi::OsString;
 

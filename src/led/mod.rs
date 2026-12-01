@@ -17,6 +17,10 @@ pub use gamma::Gamma;
 pub use mapping::{LedMap, PHYSICAL_CHANNELS};
 pub use render::WHITE;
 
+// Re-export LED arbitration under the LED stack API. The implementation
+// remains in `daemon` for now; no `pub(crate)` leakage for callers.
+pub use crate::daemon::{LedManager, LedNotify, LedOwner, LedPriority, OwnerId};
+
 /// Logical RGB group color: `[R, G, B]`, components 0..255 (spec 9.2).
 pub type Rgb = [u8; 3];
 

@@ -10,6 +10,6 @@ pub(crate) mod radio;
 pub(crate) mod sounds;
 
 pub use commands::{MusicCommand, RadioChannel, RadioCommand, SoundCommand, SoundRequest};
-pub use music::{MusicLaneHandle, MusicStatus};
+pub use music::{MusicHandle, MusicLaneHandle, MusicStatus, MusicStatusProbe};
 pub use radio::RadioHandle;
 pub use sounds::{SoundsLaneControl, SoundsLaneHandle};

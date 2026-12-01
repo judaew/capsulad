@@ -1,5 +1,5 @@
-//! Daemon events (spec 16): the single event bus consumed by the
-//! orchestrator.
+//! Daemon events (spec 16): `mpsc` into orchestrator plus `EventBus`
+//! `tokio::sync::broadcast` fan-out for extensions; core is not privileged.
 
 use crate::audio::airplay::AirplayEvent;
 use crate::bluetooth::BtEvent;

@@ -43,8 +43,9 @@ In short:
 - **Local playback plus internet radio** - a small music queue, system sound
   cues, and voice-selectable Jazz Groove and Venice Classic Radio channels.
 
-No microservices, no custom IPC and no extra moving parts: the control plane
-and the data plane live in a single process.
+No microservices, **no custom IPC** and no extra moving parts: the control plane
+and the data plane live in a single process. Stable in-crate stack APIs and
+`Capsula` are in [`docs/api.md`](docs/api.md); no `Extension`.
 
 ## What it does
 
@@ -213,6 +214,7 @@ and rollback details.
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Internal API](docs/api.md)
 - [CLI reference](docs/cli.md)
 - [Bluetooth](docs/bluetooth.md)
 - [Gesture control](docs/gestures.md)

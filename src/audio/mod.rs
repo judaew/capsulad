@@ -11,7 +11,12 @@ pub(crate) mod airplay;
 pub(crate) mod decode;
 pub(crate) mod pcm;
 pub(crate) mod pulse;
+pub mod source;
+pub(crate) mod volume;
 
+pub use airplay::{AirplayEvent, AirplayService};
 pub use decode::{Decoder, decode_file};
 pub use pcm::{PcmChunk, PcmSpec, validate_spec};
 pub use pulse::{PulseRecord, PulseSimple};
+pub use source::PcmSource;
+pub use volume::{PulseVolume, VolumeApi, VolumeSource};

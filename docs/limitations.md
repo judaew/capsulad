@@ -1,5 +1,5 @@
 ---
-revision: capsulad 1.0.1
+revision: capsulad 1.1.0
 ---
 
 # Limitations and technical debt
@@ -19,7 +19,8 @@ the project, and the remaining technical debt with a plan for simplification.
   uses `shairplay-rust` and its default mDNS stack, which may coexist with
   Avahi on the device but needs validation in real deployments.
 - No OTA, no microservices, and no custom IPC: all logic lives in a single
-  Rust crate.
+  Rust crate. Stable **in-crate** `Capsula`, `EventBus`, stack APIs; no external
+  semver v1.1.0 goal; no `Extension`. `docs/api.md`.
 - RFID (I2C `0x5a`) and BH1730FVC support are not implemented.
 - The six stock files in `tests/fixtures/device-data/` belong to the vendor
   and are intended only for local testing. The directory is not stored in the
@@ -59,7 +60,7 @@ deployment see [`deployment.md`](deployment.md).
 - **Logging:** `CAPSULA_LOG` (then `RUST_LOG`) is read directly in
   `src/logging.rs` and is not a config-file key; it does not appear in
   `--dump-config`.
-- **AVRCP restoration:** `AssistantResume` deliberately bypasses the usual
+- **AVRCP restoration:** `BtInternalCommand::AssistantResume` deliberately bypasses the usual
   `AvrcpResult -> MusicCommand::Toggle` path so that the local queue is not
   started alongside Bluetooth music.
 - **InputLost:** before another `discover()`, the previous supervisor

@@ -1,5 +1,5 @@
 ---
-revision: capsulad 1.0.1
+revision: capsulad 1.1.0
 ---
 
 # Architecture
@@ -17,8 +17,10 @@ The project consists of the `capsulad` daemon and five small utilities for
 debugging.
 
 `capsulad` is deliberately implemented as a monolith: no microservices and no
-separate socket services. Modules interact through direct calls and channels
-inside a single process.
+separate socket services and **no custom IPC**. Modules interact through direct
+calls, cloneable handles, channels, and `tokio::sync::broadcast` inside a
+single process. Stable in-crate stack contracts are aggregated by
+[`Capsula`](api.md); `EventBus` fans out `DaemonEvent`. No microservices.
 
 The daemon combines the **control plane** (device control) and the **data
 plane** (stream processing). Both parts run in the same process.
@@ -27,8 +29,8 @@ plane** (stream processing). Both parts run in the same process.
 
 The project contains the `capsulad` daemon and five helper utilities:
 
-- capsulad: the main daemon - event bus, behaviour table, LED arbitration,
-  volume control, BlueZ service, A2DP worker, and assistant;
+- capsulad: the main daemon - event bus, `GestureRouter`, LED arbitration,
+  `VolumeController`, BlueZ service, A2DP worker, `Capsula`, and assistant;
 - ledctl: diagnostics and control of LED channels;
 - animctl: parsing, seeking, and playback of stock JSON animations;
 - touchctl: streaming gestures and replaying raw evdev records;
@@ -48,15 +50,16 @@ flowchart LR
     AP -->|decoded PCM| DAEMON
     Panel[Touch panel] -->|evdev| TOUCH[SessionTracker]
     Mic[gpio-keys] -->|EV_SW| TOUCH
-    TOUCH -->|Gesture / MicState| ORCH[Orchestrator]
+    TOUCH -->|Gesture / MicSwitchEvent| GS[GestureSource]
+    GS -->|DaemonEvent + broadcast| ORCH[Orchestrator]
     BT -->|BtEvent| ORCH
     AP -->|AirplayEvent| ORCH
-    ORCH -->|BtCommand| BT
-    ORCH -->|AVRCP / pactl| OUT[Volume]
+    ORCH -->|BtCommand via BtHandle| BT
+    ORCH -->|AVRCP via BtHandle / VolumeApi pactl| OUT[Volume]
     DAEMON -->|RTP -> LATM -> AAC -> s16le| PA[PulseAudio `master`]
     ORCH -->|SoundsLane / MusicLane / TTS| PA
     ORCH -->|sysfs| LED[LED ring]
-    ORCH -->|LED commands| LM[LedManager]
+    ORCH -->|LED commands via LedOwner| LM[LedManager]
     LM --> LED
 ```
 
@@ -83,8 +86,10 @@ AirPlay 2 is not supported in v1.
 ### 3.2 Gestures and actions
 
 The system combines micro-contacts of the touch panel into gestures,
-classifies them, and passes the result to the orchestrator. The orchestrator
-maps the recognized gesture to the corresponding action.
+classifies them, and passes the result to the orchestrator. `touch` emits recognized `Gesture` / `MicSwitchEvent`;
+`GestureSource` publishes gestures; `GestureRouter` maps `Gesture` to
+`GestureEffects`; `Orchestrator` applies those effects. No policy is embedded
+in `touch`. no `Extension`.
 
 Actions can control playback, volume, Bluetooth connections, the assistant,
 and device indicators.
@@ -108,7 +113,7 @@ After the request completes or is cancelled, the previous audio playback
 state is restored. An explicit voice command to play, pause or change track
 overrides that restore baseline.
 
-See [`assistant.md`](assistant.md) for details.
+See [`assistant.md`](assistant.md) and [`api.md`](api.md). no `Extension`.
 
 ## 4. Internal structure
 
@@ -120,7 +125,8 @@ The daemon code is split into modules by function:
 - audio and player: audio processing, playback of sounds and music, and internet radio (Jazz Groove, Venice Classic Radio);
 - bluetooth: Bluetooth interaction through BlueZ;
 - assistant: voice request handling and dialogue management;
-- daemon: subsystem coordination, event handling, and action execution;
+- daemon: `Capsula`, `EventBus`, `GestureRouter`, `VolumeController`,
+  subsystem coordination, event handling, and action execution;
 - cli: shared facilities for diagnostic utilities;
 - error, logging, and fsutil: error handling, logging, and file operations.
 
@@ -144,8 +150,9 @@ would not be able to play the corresponding indicator or sound.
 The daemon uses several concurrent workers to handle events, touch input,
 audio, Bluetooth, and LED animations.
 
-Components own their state and receive commands through channels. This avoids
-concurrent modification of internal state by different workers.
+Components own their state and receive commands through channels.
+`Capsula` passes cloneable handles; `EventBus` and `GestureSource` fan out.
+This avoids concurrent modification of internal state by different workers.
 
 Background operations support cancellation and controlled shutdown. The main
 loop coordinates component events and process shutdown signals.
@@ -157,11 +164,13 @@ management of playback queues, and cancellation of assistant requests.
 
 | Priority | Owner                     |
 |---------:|---------------------------|
-|        1 | BtEvent, PairingIntro     |
-|        2 | Assistant, PairingWaiting |
-|        3 | Volume                    |
-|        4 | Gesture                   |
+|        1 | BtEvent, PairingIntro; custom priority 1 |
+|        2 | Assistant, PairingWaiting; custom priority 2 |
+|        3 | Volume; custom priority 3 |
+|        4 | Gesture; custom priority 4 |
 
+`LedOwner` is non-closed; `LedOwner::custom(id, priority)`,
+`LedPriority`, `OwnerId`, `with_priority`. Lower number wins.
 A higher-priority request displaces an active animation with lower priority.
 Lower-priority requests are rejected, except for volume frames, which are
 deferred until they can be shown.

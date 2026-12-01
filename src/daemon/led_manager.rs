@@ -12,29 +12,67 @@ use crate::anim::player::{CancelToken, PlaybackEvent, play_sync};
 use crate::led::FrameColors;
 use crate::led::Leds;
 
-/// LED owners ordered by priority (spec 10.5):
-/// 1 = highest (BT events / pairing intro) .. 4 = gesture effects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[non_exhaustive]
-pub enum LedOwner {
-    BtEvent,
-    PairingIntro,
-    /// Assistant (listening / thinking / answer). Sits above Volume and
-    /// Gesture, below BT events and the pairing intro.
-    Assistant,
-    PairingWaiting,
-    Volume,
-    Gesture,
+/// Stable owner id used by LED arbitration. Built-in ids are convenience
+/// labels; extensions can use any `'static` id without adding a variant.
+pub type OwnerId = &'static str;
+
+/// Lower number wins. Built-ins use 1..4; extensions may choose any priority.
+pub type LedPriority = u8;
+
+/// LED owner. This is intentionally not a closed enum: new functions own
+/// named owner ids with an explicit priority instead of editing `led`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LedOwner {
+    pub id: OwnerId,
+    pub priority: LedPriority,
 }
 
+#[allow(non_upper_case_globals)]
 impl LedOwner {
-    fn priority(self) -> u8 {
-        match self {
-            LedOwner::BtEvent | LedOwner::PairingIntro => 1,
-            LedOwner::Assistant | LedOwner::PairingWaiting => 2,
-            LedOwner::Volume => 3,
-            LedOwner::Gesture => 4,
-        }
+    pub const BtEvent: LedOwner = LedOwner::new("bt_event", 1);
+    pub const PairingIntro: LedOwner = LedOwner::new("pairing_intro", 1);
+    /// Assistant (listening / thinking / answer). Sits above Volume and
+    /// Gesture, below BT events and the pairing intro.
+    pub const Assistant: LedOwner = LedOwner::new("assistant", 2);
+    pub const PairingWaiting: LedOwner = LedOwner::new("pairing_waiting", 2);
+    pub const Volume: LedOwner = LedOwner::new("volume", 3);
+    pub const Gesture: LedOwner = LedOwner::new("gesture", 4);
+
+    pub const fn new(id: OwnerId, priority: LedPriority) -> LedOwner {
+        LedOwner { id, priority }
+    }
+
+    pub const fn custom(id: OwnerId, priority: LedPriority) -> LedOwner {
+        LedOwner::new(id, priority)
+    }
+
+    pub const fn named(id: OwnerId, priority: LedPriority) -> LedOwner {
+        LedOwner::new(id, priority)
+    }
+
+    pub const fn with_priority(mut self, priority: LedPriority) -> LedOwner {
+        self.priority = priority;
+        self
+    }
+
+    pub const fn priority(self) -> LedPriority {
+        self.priority
+    }
+
+    pub const fn id(self) -> OwnerId {
+        self.id
+    }
+}
+
+impl PartialOrd for LedOwner {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for LedOwner {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.priority, self.id).cmp(&(other.priority, other.id))
     }
 }
 
@@ -502,6 +540,15 @@ mod tests {
             cancelled && finished,
             "gesture cancelled={cancelled} bt finished={finished}"
         );
+    }
+
+    #[test]
+    fn custom_owner_uses_explicit_priority_without_new_variant() {
+        let ext = LedOwner::custom("extended_feature", 2).with_priority(1);
+        assert_eq!(ext.id(), "extended_feature");
+        assert_eq!(ext.priority(), 1);
+        assert!(ext.priority() < LedOwner::Gesture.priority());
+        assert_ne!(ext, LedOwner::Assistant);
     }
 
     #[test]

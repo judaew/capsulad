@@ -1,5 +1,5 @@
 ---
-revision: capsulad 1.0.1
+revision: capsulad 1.1.0
 ---
 
 # CLI reference

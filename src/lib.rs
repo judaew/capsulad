@@ -6,9 +6,15 @@
 //!
 //! # API stability
 //!
-//! [`run`] is the supported entry point for the binary. The modules below are
-//! implementation details: they are public only so the crate's own integration
-//! tests and tools can reach them. There is no semver guarantee for them.
+//! [`run`] is the supported entry point for the multicall binary. The monolith
+//! stays single-process with no custom IPC; internally, the stable in-crate
+//! stack contracts are `led`/`anim`, `touch`, `bluetooth`, `audio`, `player`,
+//! and `config`. Stacks expose cloneable handles, commands/events and state
+//! snapshots; policy, assistant, pairing and extended functionality are
+//! consumers built on top (`VolumeApi` already covers `master` sink volume;
+//! `MusicHandle` is a cloneable music command/status handle). Public enums used
+//! across this boundary are `#[non_exhaustive]`. Some implementation details
+//! remain `pub(crate)`. External semver is not the v1.1.0 contract.
 //!
 //! Subsystem boundaries (spec 5.2):
 //! - [`config`]  - config file loading, small env whitelist, validation, defaults

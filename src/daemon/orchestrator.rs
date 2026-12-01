@@ -13,93 +13,32 @@ use crate::assistant::intents::AssistantAction;
 use crate::assistant::{self, AssistantContext, AssistantKeys, History};
 use crate::audio::airplay::{self, AirplayEvent, AirplayService};
 use crate::bluetooth::avrcp::AvrcpCommand;
-use crate::bluetooth::{BluezService, BtCommand, BtEvent};
+use crate::bluetooth::{BluezService, BtCommand, BtEvent, BtHandle};
 use crate::config::Config;
 use crate::daemon::actions::{
     Assets, SND_BT_CONNECTED, SND_BT_DISCONNECTED, SND_BT_WAITING, SND_LISTENING_START,
     SND_VOLUME_TOUCH,
 };
+use crate::daemon::capsula::{Capsula, EventBus};
 use crate::daemon::event::DaemonEvent;
+use crate::daemon::gesture_router::{GestureRouter, PairingEffect};
 use crate::daemon::led_manager::{LedManager, LedNotify, LedOwner};
+use crate::daemon::volume::VolumeController;
 use crate::error::{CapError, CapResult};
 use crate::player::commands::MusicCommand;
 use crate::player::{MusicLaneHandle, RadioCommand, RadioHandle, SoundsLaneHandle};
 use crate::touch::Gesture;
+use crate::touch::GestureSource;
 use crate::touch::device::{TouchStreamEvent, spawn_mic_reader, spawn_touch_reader};
 use crate::touch::discovery::discover;
 use crate::touch::gestures::RotatePhase;
 use crate::touch::mic::MicState;
 
-/// State machine for the rotate→music-volume gesture. `current` lives only in
-/// memory: the BT source is authoritative for AVRCP volume while connected and
-/// remembers it across reconnects. While BT is connected the gesture writes
-/// that source volume through AVRCP and only mirrors it in the LED/sound
-/// feedback — it never stores a local speaker gain. `sys_volume` is a separate
-/// file-backed UI-sound gain applied inside the sounds lane (never touched
-/// here).
-struct VolumeState {
-    current: u32,
-    /// Volume captured at rotate start.
-    at_start: Option<u32>,
-    cumulative_deg: f64,
-    /// Throttle for the actual volume apply (PulseAudio or AVRCP).
-    last_apply: Instant,
-    /// Last 10% step already announced with `13_volume_touch`. A sound is
-    /// played only when the target crosses a 10% boundary (0, 10, 20, ...).
-    last_sound_step: Option<u32>,
-    /// Level restored by `unmute`; remembered when `mute` sets volume to zero.
-    last_nonzero: Option<u32>,
-    pactl_available: bool,
-    /// Last pct successfully applied to PulseAudio; reset when the route changes.
-    last_pulse_applied: Option<u32>,
-}
-
-impl VolumeState {
-    fn new(cfg: &Config) -> VolumeState {
-        VolumeState {
-            current: cfg.mus_volume_default,
-            at_start: None,
-            cumulative_deg: 0.0,
-            last_apply: Instant::now() - Duration::from_secs(3600),
-            last_sound_step: None,
-            last_nonzero: None,
-            pactl_available: true,
-            last_pulse_applied: None,
-        }
-    }
-
-    /// Target volume for the accumulated gesture degrees.
-    fn target(&self, cfg: &Config) -> u32 {
-        let Some(start) = self.at_start else {
-            return self.current;
-        };
-        let delta = (self.cumulative_deg / cfg.volume_deg_per_percent).round() as i64;
-        (start as i64 + delta).clamp(0, 100) as u32
-    }
-
-    /// Remember the current 10% bucket as already announced. Called at rotate
-    /// start so the first frame does not click when the level is, say, 43%.
-    fn mark_sound_step(&mut self, pct: u32) {
-        self.last_sound_step = Some(pct / 10);
-    }
-
-    /// True when `target` crossed into a different 10% bucket. A rotated frame
-    /// can skip several percent, so compare buckets instead of requiring an
-    /// exact 10/20/... landing. One crossing = one sound request; overlapping
-    /// is still prevented by SoundsLane's coalescing (280 ms).
-    fn crossed_sound_step(&mut self, target: u32) -> bool {
-        let step = target / 10;
-        let crossed = self.last_sound_step.is_some_and(|prev| prev != step);
-        self.last_sound_step = Some(step);
-        crossed
-    }
-}
-
 /// Send the explicit pairing close, at most once per window. Kept outside the
 /// orchestrator so the policy can be tested without building every subsystem.
 /// `DeviceConnected` must never reach this helper: the BT service owns the
 /// 10 s Just Works grace and closes the window on its own timer or A2DP setup.
-fn send_pairing_off(active: &mut bool, bt_cmds: Option<&mpsc::Sender<BtCommand>>) {
+fn send_pairing_off(active: &mut bool, bt_cmds: Option<&BtHandle>) {
     if !*active {
         return;
     }
@@ -129,7 +68,9 @@ pub struct Orchestrator {
     music: Option<MusicLaneHandle>,
     /// Internet radio worker. Idle until the assistant selects a channel.
     radio: Option<RadioHandle>,
-    volume: VolumeState,
+    volume: VolumeController,
+    gesture_router: GestureRouter,
+    gesture_source: GestureSource,
     /// While true, rotate drives the source volume through AVRCP instead of
     /// the local PulseAudio sink.
     bt_connected: bool,
@@ -137,6 +78,7 @@ pub struct Orchestrator {
     /// reports that through `LedNotify::Finished`.
     pairing_wait_pending: bool,
     pairing_window_active: bool,
+    event_bus: EventBus,
     events_tx: mpsc::Sender<DaemonEvent>,
     events_rx: mpsc::Receiver<DaemonEvent>,
     /// Owns the shutdown flag for the current touch/mic reader generation.
@@ -146,10 +88,11 @@ pub struct Orchestrator {
     /// Shared with every touch bridge; events from a superseded generation
     /// are dropped before they reach the daemon bus.
     active_touch_generation: Arc<AtomicU64>,
-    bt_cmds: Option<mpsc::Sender<BtCommand>>,
+    bt_cmds: Option<BtHandle>,
 
     // AirPlay 1 (RAOP) receiver.
     airplay: Option<AirplayService>,
+    airplay_active: bool,
 
     // Voice assistant (long_press). Keys live only in assistant.env.
     assistant_keys: Option<Arc<AssistantKeys>>,
@@ -178,7 +121,7 @@ impl Orchestrator {
     /// Build all subsystems. Every subsystem failure degrades instead of
     /// aborting the daemon (spec 1.1.9 / 2.3).
     pub async fn new(cfg: Config) -> CapResult<Orchestrator> {
-        let mut volume_state = VolumeState::new(&cfg);
+        let mut volume_state = VolumeController::new(&cfg);
         let cfg = Arc::new(cfg);
 
         // Data dirs (spec 8.1).
@@ -325,16 +268,20 @@ impl Orchestrator {
 
         // Touch subsystem threads (spec 5.3: one blocking input thread).
         let active_touch_generation = Arc::new(AtomicU64::new(0));
-        let touch = start_touch(&cfg, events_tx.clone(), active_touch_generation.clone());
+        let gesture_source = GestureSource::new();
+        let touch = start_touch(
+            &cfg,
+            events_tx.clone(),
+            active_touch_generation.clone(),
+            gesture_source.clone(),
+        );
 
-        // Music volume is not persisted. Establish the in-memory default on
-        // the sink at startup; AVRCP may override it after a BT connection.
-        apply_pulse_volume(
-            volume_state.current,
-            &mut volume_state.pactl_available,
-            &mut volume_state.last_pulse_applied,
-        )
-        .await;
+        // Establish persisted local `mus_volume` on the sink at startup;
+        // AVRCP/AirPlay may override it after a source connects.
+        volume_state
+            .volume_api
+            .set_master_pct(volume_state.current)
+            .await;
 
         // Keep the hardware mic source unsuspended from startup. Without this
         // the first capture after boot is ~5x quieter and STT returns nothing.
@@ -371,9 +318,12 @@ impl Orchestrator {
             music,
             radio,
             volume: volume_state,
+            gesture_router: GestureRouter::new(),
+            gesture_source,
             bt_connected: false,
             pairing_wait_pending: false,
             pairing_window_active: false,
+            event_bus: EventBus::new(),
             events_tx,
             events_rx,
             touch: Some(touch),
@@ -381,6 +331,7 @@ impl Orchestrator {
             bt_cmds: None,
             led_notify_rx: Some(notify_rx),
             airplay: None,
+            airplay_active: false,
             assistant_keys,
             assistant_ctx: None,
             assistant_history,
@@ -402,18 +353,9 @@ impl Orchestrator {
     pub async fn run(mut self) -> CapResult<()> {
         // Bluetooth service task.
         let (bt_event_tx, mut bt_event_rx) = mpsc::channel::<BtEvent>(64);
-        let (bt_cmd_tx, bt_cmd_rx) = mpsc::channel::<BtCommand>(32);
-        self.bt_cmds = Some(bt_cmd_tx.clone());
-        {
-            let service = BluezService::new(
-                self.cfg.clone(),
-                bt_event_tx,
-                bt_cmd_rx,
-                bt_cmd_tx.clone(),
-                self.assistant_duck.clone(),
-            );
-            tokio::spawn(service.run());
-        }
+        let bt_handle =
+            BluezService::spawn(self.cfg.clone(), bt_event_tx, self.assistant_duck.clone());
+        self.bt_cmds = Some(bt_handle.clone());
 
         // AirPlay 1 (RAOP) receiver.
         if self.cfg.airplay_enabled {
@@ -444,27 +386,24 @@ impl Orchestrator {
         // Assistant task context is complete only once the BT command channel
         // exists.
         if let Some(keys) = &self.assistant_keys {
-            self.assistant_ctx = Some(AssistantContext {
-                cfg: self.cfg.clone(),
-                keys: keys.clone(),
-                led_manager: self.led_manager.clone(),
-                ack_anim: self.assets.anim("listening_start"),
-                listening_anim: self.assets.anim("listening"),
-                thinking_anim: self.assets.anim("thinking_loop"),
-                error_anim: self.assets.anim("listening_error"),
-                level: self.assistant_level.clone(),
-                duck: self.assistant_duck.clone(),
-                sounds: self.sounds.as_ref().map(|s| s.control()),
-                bt_cmds: Some(bt_cmd_tx.clone()),
-                music_tx: self.music.as_ref().map(|m| m.command_sender()),
-                music_status: self.music.as_ref().map(|m| m.probe()),
-                actions_tx: Some(assistant_action_tx.clone()),
-                playback_override: self.assistant_playback_override.clone(),
-                weather: self.assistant_weather.clone(),
-                history: self.assistant_history.clone(),
-                restore_play: self.assistant_restore_play.clone(),
-                local_restore_play: self.local_restore_play.clone(),
-            });
+            let capsula = self.capsula();
+            self.assistant_ctx = Some(AssistantContext::from_capsula(
+                &capsula,
+                self.cfg.clone(),
+                keys.clone(),
+                self.assets.anim("listening_start"),
+                self.assets.anim("listening"),
+                self.assets.anim("thinking_loop"),
+                self.assets.anim("listening_error"),
+                self.assistant_level.clone(),
+                self.assistant_duck.clone(),
+                Some(assistant_action_tx.clone()),
+                self.assistant_playback_override.clone(),
+                self.assistant_weather.clone(),
+                self.assistant_history.clone(),
+                self.assistant_restore_play.clone(),
+                self.local_restore_play.clone(),
+            ));
         }
 
         // LED notifications bridge (std mpsc -> tokio).
@@ -521,7 +460,23 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// Snapshot cloneable stack handles + `EventBus` for extensions.
+    pub fn capsula(&self) -> Capsula<'_> {
+        Capsula {
+            led_manager: self.led_manager.clone(),
+            leds: self.leds.clone(),
+            sounds: self.sounds.as_ref().map(|s| s.control()),
+            music: self.music.as_ref().map(|m| m.music_handle()),
+            radio: self.radio.as_ref(),
+            bt: self.bt_cmds.clone(),
+            gestures: self.gesture_source.clone(),
+            volume: &self.volume,
+            events: self.event_bus.clone(),
+        }
+    }
+
     async fn handle_event(&mut self, ev: DaemonEvent) {
+        let _ = self.event_bus.emit(ev.clone());
         match ev {
             DaemonEvent::Gesture(g) => self.on_gesture(g).await,
             DaemonEvent::MicSwitch(m) => self.on_mic(m).await,
@@ -592,60 +547,36 @@ impl Orchestrator {
     async fn on_gesture(&mut self, g: Gesture) {
         tracing::debug!(?g, "gesture");
         self.reap_assistant();
-        match g {
-            Gesture::Tap => {
-                // A simple tap is the universal "stop talking" gesture: it
-                // must not also send Pause to the music source.
-                if self.cancel_assistant("tap") {
-                    return;
-                }
-                self.stop_radio();
-                self.media_cmd(AvrcpCommand::Pause, MusicCommand::Pause)
-                    .await;
-                self.play_anim(LedOwner::Gesture, "pause_track", false, None);
-            }
-            Gesture::DoubleTap => {
-                self.stop_radio();
-                self.media_cmd(AvrcpCommand::Play, MusicCommand::Toggle)
-                    .await;
-                self.play_anim(LedOwner::Gesture, "start_track", false, None);
-            }
-            Gesture::TripleTap => {
-                // A new triple tap is an explicit policy close: stop the old
-                // pairing visual and tell the BT service to leave pairing mode
-                // before opening a fresh window.
+        let effects = self.gesture_router.route(&g);
+
+        // A simple tap is the universal "stop talking" gesture: it
+        // must not also send Pause to the music source.
+        if effects.cancel_assistant_first && self.cancel_assistant("tap") {
+            return;
+        }
+        if effects.stop_radio {
+            self.stop_radio();
+        }
+        if let Some(media) = effects.media {
+            self.media_cmd(media.avrcp, media.music).await;
+        }
+        if let Some(anim) = effects.anim {
+            self.play_anim(anim.owner, anim.name, anim.loop_flag, anim.off_after_ms);
+        }
+        match effects.pairing {
+            Some(PairingEffect::CloseThenStart) => {
+                // Explicit policy close: stop old pairing visual, leave pairing
+                // mode, then open fresh window.
                 self.close_pairing_window();
                 self.start_pairing().await;
             }
-            Gesture::MultiTap { count } => {
-                tracing::debug!(count, "multi tap: no behavior in v1");
-            }
-            Gesture::Swipe { direction } => {
-                use crate::touch::Direction::*;
-                match direction {
-                    // Device report 2026-11-21: right swipe = next track,
-                    // left swipe = previous (was mirrored before).
-                    Right => {
-                        self.stop_radio();
-                        self.media_cmd(AvrcpCommand::Next, MusicCommand::Next).await;
-                        self.play_anim(LedOwner::Gesture, "next_track", false, None);
-                    }
-                    Left => {
-                        self.stop_radio();
-                        self.media_cmd(AvrcpCommand::Prev, MusicCommand::Prev).await;
-                        self.play_anim(LedOwner::Gesture, "prev_track", false, None);
-                    }
-                    Up | Down => {
-                        tracing::debug!("vertical swipe: no behavior in v1");
-                    }
-                }
-            }
-            Gesture::LongPress => self.trigger_assistant(),
-            Gesture::Rotate {
-                phase, total_deg, ..
-            } => {
-                self.on_rotate(phase, total_deg).await;
-            }
+            None => {}
+        }
+        if effects.trigger_assistant {
+            self.trigger_assistant();
+        }
+        if let Some(rotate) = effects.rotate {
+            self.on_rotate(rotate.phase, rotate.total_deg).await;
         }
     }
 
@@ -780,20 +711,16 @@ impl Orchestrator {
 
     /// Apply a gesture volume to the current route.
     async fn apply_volume(&mut self, pct: u32) {
-        if self.bt_connected {
-            if let Some(bt) = &self.bt_cmds
-                && bt.try_send(BtCommand::SetVolume { pct }).is_err()
-            {
-                tracing::debug!(pct, "BT volume command queue full; skipping frame");
-            }
-        } else {
-            apply_pulse_volume(
+        let cfg = self.cfg.clone();
+        self.volume
+            .apply_volume(
                 pct,
-                &mut self.volume.pactl_available,
-                &mut self.volume.last_pulse_applied,
+                self.bt_connected,
+                self.airplay_active,
+                self.bt_cmds.as_ref(),
+                &cfg,
             )
             .await;
-        }
     }
 
     /// Voice-driven volume change: same route and feedback as the rotate
@@ -899,20 +826,22 @@ impl Orchestrator {
         match ev {
             AirplayEvent::ClientConnected { addr } => {
                 tracing::info!(%addr, "AirPlay client connected");
+                self.airplay_active = true;
+                self.volume.volume_api.reset_route();
             }
             AirplayEvent::ClientDisconnected { addr } => {
                 tracing::info!(%addr, "AirPlay client disconnected");
+                self.airplay_active = false;
+                self.volume.volume_api.reset_route();
             }
             AirplayEvent::VolumeDb(db) => {
                 let pct = airplay::volume_db_to_pct(db);
                 tracing::debug!(db, pct, "AirPlay volume");
                 self.volume.current = pct;
-                apply_pulse_volume(
-                    self.volume.current,
-                    &mut self.volume.pactl_available,
-                    &mut self.volume.last_pulse_applied,
-                )
-                .await;
+                self.volume
+                    .volume_api
+                    .set_master_pct(self.volume.current)
+                    .await;
                 if self.volume.current == 0 {
                     self.play_anim(LedOwner::Volume, "volume_mute", false, None);
                 } else {
@@ -950,7 +879,7 @@ impl Orchestrator {
             BtEvent::DeviceConnected { path, name } => {
                 tracing::info!(%path, %name, "BT device connected");
                 self.bt_connected = true;
-                self.volume.last_pulse_applied = None;
+                self.volume.volume_api.reset_route();
                 // ACL `Connected` arrives before Just Works finishes. Stop the
                 // waiting visual, but never close the pairing policy here: the
                 // BT service owns the 10 s connect grace and closes the window
@@ -967,7 +896,7 @@ impl Orchestrator {
             BtEvent::DeviceDisconnected { path, name } => {
                 tracing::info!(%path, %name, "BT device disconnected");
                 self.bt_connected = false;
-                self.volume.last_pulse_applied = None;
+                self.volume.volume_api.reset_route();
                 self.play_anim(
                     LedOwner::BtEvent,
                     "BT_disconnected",
@@ -993,23 +922,20 @@ impl Orchestrator {
             BtEvent::BluetoothdLost => {
                 tracing::warn!("bluetoothd lost; service reconnecting");
                 self.bt_connected = false;
-                self.volume.last_pulse_applied = None;
+                self.volume.volume_api.reset_route();
             }
             BtEvent::A2dpActive(active) => {
                 tracing::info!(active, "A2DP transport");
             }
             BtEvent::VolumeChanged { pct } => {
-                // AVRCP absolute volume from the phone. Mirror it in memory and
-                // in PulseAudio, but do not persist: the BT source is the
-                // authority for its own music volume.
+                // AVRCP absolute volume from the phone. Mirror in memory and PA,
+                // but do not persist: the BT source is authoritative.
                 tracing::info!(pct, "BT absolute volume");
                 self.volume.current = pct.clamp(0, 100);
-                apply_pulse_volume(
-                    self.volume.current,
-                    &mut self.volume.pactl_available,
-                    &mut self.volume.last_pulse_applied,
-                )
-                .await;
+                self.volume
+                    .volume_api
+                    .set_master_pct(self.volume.current)
+                    .await;
                 if self.volume.current == 0 {
                     self.play_anim(LedOwner::Volume, "volume_mute", false, None);
                 } else {
@@ -1162,7 +1088,12 @@ impl Orchestrator {
         let cfg = self.cfg.clone();
         let events = self.events_tx.clone();
         let generation = self.active_touch_generation.clone();
-        self.touch = Some(start_touch(&cfg, events, generation));
+        self.touch = Some(start_touch(
+            &cfg,
+            events,
+            generation,
+            self.gesture_source.clone(),
+        ));
     }
 
     async fn shutdown_sequence(&mut self) {
@@ -1171,14 +1102,13 @@ impl Orchestrator {
         // Bounded: the BT task can be mid-D-Bus call; never hang Ctrl-C on it
         // (device report 2026-11-21).
         if let Some(bt) = &self.bt_cmds {
-            let _ = tokio::time::timeout(Duration::from_millis(1500), bt.send(BtCommand::Shutdown))
-                .await;
+            let _ = tokio::time::timeout(Duration::from_millis(1500), bt.shutdown()).await;
         }
         if let Some(ap) = self.airplay.take() {
             let _ = tokio::time::timeout(Duration::from_millis(1500), ap.stop()).await;
         }
-        // Music volume stays in memory; sys_volume lives in its own file and
-        // is owned by the operator, so nothing to persist here.
+        // `sys_volume` is operator-owned; `mus_volume` is saved on local changes.
+        // BT/AVRCP and AirPlay source volume are not persisted here.
         if let Some(cancel) = self.assistant_cancel.take() {
             cancel.store(true, Ordering::SeqCst);
         }
@@ -1208,40 +1138,6 @@ impl Orchestrator {
     }
 }
 
-/// Apply sink volume via `pactl set-sink-volume @DEFAULT_SINK@ N%`
-/// (spec 12.6): Command (no shell), exit status checked, errors logged but
-/// never fatal; unavailable pactl degrades to `volume control unavailable`.
-async fn apply_pulse_volume(pct: u32, available: &mut bool, last_applied: &mut Option<u32>) {
-    let pct = pct.clamp(0, 100);
-    if !*available || *last_applied == Some(pct) {
-        return;
-    }
-    match tokio::process::Command::new("pactl")
-        .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{pct}%")])
-        .output()
-        .await
-    {
-        Ok(out) if out.status.success() => {
-            *last_applied = Some(pct);
-        }
-        Ok(out) => {
-            *last_applied = None;
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if stderr.contains("No such file or directory") || stderr.contains("not found") {
-                tracing::warn!("volume control unavailable (pactl failed)");
-                *available = false;
-            } else {
-                tracing::warn!(%stderr, "pactl set-sink-volume failed");
-            }
-        }
-        Err(e) => {
-            *last_applied = None;
-            tracing::warn!(error = %e, "volume control unavailable (pactl missing?)");
-            *available = false;
-        }
-    }
-}
-
 /// Shared shutdown flag for one generation of touch/mic readers.
 struct TouchSupervisor {
     generation: u64,
@@ -1263,9 +1159,13 @@ fn forward_touch_event(
     generation: u64,
     ev: TouchStreamEvent,
     events: &mpsc::Sender<DaemonEvent>,
+    gesture_source: &GestureSource,
 ) -> bool {
     if active_generation.load(Ordering::SeqCst) != generation {
         return false;
+    }
+    if let TouchStreamEvent::Gesture(g) = &ev {
+        let _ = gesture_source.emit(*g);
     }
     let out = match ev {
         TouchStreamEvent::Gesture(g) => Some(DaemonEvent::Gesture(g)),
@@ -1284,6 +1184,7 @@ fn start_touch(
     cfg: &Arc<Config>,
     events: mpsc::Sender<DaemonEvent>,
     active_generation: Arc<AtomicU64>,
+    gesture_source: GestureSource,
 ) -> TouchSupervisor {
     let generation = active_generation.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = mpsc_std();
@@ -1331,7 +1232,13 @@ fn start_touch(
         .name("touch-bridge".into())
         .spawn(move || {
             for ev in rx {
-                if !forward_touch_event(&active_generation, generation, ev, &events) {
+                if !forward_touch_event(
+                    &active_generation,
+                    generation,
+                    ev,
+                    &events,
+                    &gesture_source,
+                ) {
                     return;
                 }
             }
@@ -1438,7 +1345,7 @@ pub fn check(cfg: &Config) -> CapResult<()> {
     } else {
         println!("wake word: disabled by config");
     }
-    println!("mus_volume: {} (in-memory default)", cfg.mus_volume_default);
+    println!("mus_volume: {}", crate::config::load_mus_volume(cfg));
     println!("sys_volume: {}", crate::config::load_sys_volume(cfg));
     println!("check: OK");
     Ok(())
@@ -1451,7 +1358,7 @@ mod tests {
     #[test]
     fn volume_sound_plays_once_per_crossed_ten_percent_step() {
         let cfg = Config::default();
-        let mut v = VolumeState::new(&cfg);
+        let mut v = VolumeController::new(&cfg);
         // First frame establishes the baseline: no click at 43%.
         v.mark_sound_step(43);
         assert!(!v.crossed_sound_step(45));
@@ -1472,7 +1379,7 @@ mod tests {
     fn two_full_turns_span_full_music_volume() {
         let cfg = Config::default();
         assert_eq!(cfg.volume_deg_per_percent, 7.2);
-        let mut v = VolumeState::new(&cfg);
+        let mut v = VolumeController::new(&cfg);
         v.at_start = Some(20);
         v.cumulative_deg = 720.0; // two clockwise turns
         assert_eq!(v.target(&cfg), 100);
@@ -1528,12 +1435,17 @@ mod tests {
         let mut wait_pending = true;
         let mut window_active = true;
 
-        send_pairing_off(&mut window_active, Some(&bt_tx));
+        send_pairing_off(&mut window_active, Some(&BtHandle::new(bt_tx.clone())));
         clear_pairing_visuals(&mut wait_pending, &manager);
 
         assert!(!window_active);
         assert!(!wait_pending);
-        assert!(matches!(bt_rx.try_recv(), Ok(BtCommand::PairingOff)));
+        assert!(matches!(
+            bt_rx.try_recv(),
+            Ok(crate::bluetooth::BtServiceCommand::Public(
+                BtCommand::PairingOff
+            ))
+        ));
         assert!(bt_rx.try_recv().is_err(), "close must be idempotent");
     }
 
@@ -1549,6 +1461,7 @@ mod tests {
             1,
             TouchStreamEvent::DeviceLost("old reader".into()),
             &events_tx,
+            &GestureSource::new(),
         ));
         assert!(events_rx.try_recv().is_err());
 
@@ -1557,6 +1470,7 @@ mod tests {
             2,
             TouchStreamEvent::DeviceLost("current reader".into()),
             &events_tx,
+            &GestureSource::new(),
         ));
         assert!(matches!(
             events_rx.try_recv(),

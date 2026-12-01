@@ -1,5 +1,5 @@
 ---
-revision: capsulad 1.0.1
+revision: capsulad 1.1.0
 ---
 
 # Voice assistant
@@ -9,6 +9,10 @@ word trigger. Wake word detection runs the local `marusia` model. Model files
 are supplied by the operator and are never stored in this repository. Request
 processing happens in the cloud. Wake word inference, VAD, and audio playback
 run locally.
+
+`AssistantContext::from_capsula` builds assistant context from `Capsula`;
+`AssistantAction` and `Orchestrator::handle_assistant_action` remain; no
+`Extension`; no custom IPC. `docs/api.md`.
 
 ## 1. Pipeline
 

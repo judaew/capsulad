@@ -39,12 +39,14 @@ pub(crate) mod agent;
 pub(crate) mod avrcp;
 pub(crate) mod dbus;
 pub(crate) mod devices;
+pub mod handle;
 
 pub use adapter::Adapter;
 pub use agent::{AGENT_PATH, Agent, PairingWindowState};
 pub use avrcp::{Avrcp, AvrcpCommand};
 pub use dbus::{Adapter1Proxy, AgentManager1Proxy, Device1Proxy, MediaTransport1Proxy};
 pub use devices::{DeviceInfo, DeviceMap};
+pub use handle::BtHandle;
 
 /// A2DP sink UUID — the only MediaTransport1 that carries audio. The AVRCP
 /// volume transport shares the MediaTransport1 interface and path pattern
@@ -112,7 +114,8 @@ pub struct AssistantPauseState {
     pub was_playing: Option<bool>,
 }
 
-/// Commands INTO the service (from daemon / pairing API).
+/// Public commands INTO the service. Assistant policy and A2DP lifecycle are
+/// internal (`BtInternalCommand`); raw sending uses `BtHandle`.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum BtCommand {
@@ -122,36 +125,40 @@ pub enum BtCommand {
     PairingOff,
     /// Route a media command through AVRCP if a target is connected.
     Media(crate::bluetooth::avrcp::AvrcpCommand),
-    /// Assistant trigger: read playback status, then Pause. No MusicLane
-    /// fallback event is emitted for this command.
-    AssistantPause {
-        reply: oneshot::Sender<AssistantPauseState>,
-    },
-    /// Assistant cleanup: Play only when AVRCP music was playing at the
-    /// trigger. Deliberately bypasses the `AvrcpResult -> MusicCommand::Toggle`
-    /// fallback: the local MusicLane is restored separately via Pause → Play.
-    AssistantResume {
-        was_playing: bool,
-    },
     /// Set AVRCP absolute volume (0..100) on the source, via the A2DP
     /// MediaTransport1 fd owned by our AAC worker.
     SetVolume {
         pct: u32,
     },
-    /// Our A2DP AAC endpoint was configured: acquire the transport and start
-    /// the decode worker.
+}
+
+/// Internal `BluezService` lifecycle + assistant primitives. `pub(crate)`.
+#[derive(Debug)]
+pub(crate) enum BtInternalCommand {
+    AssistantPause {
+        reply: oneshot::Sender<AssistantPauseState>,
+    },
+    AssistantResume {
+        was_playing: bool,
+    },
     A2dpConfigured {
         transport: String,
     },
-    /// The transport was cleared: stop the worker and release the fd.
     A2dpCleared {
         transport: String,
     },
-    /// `TryAcquire` did not become available within `A2DP_ACQUIRE_TIMEOUT`.
     A2dpAcquireFailed {
         transport: String,
     },
     Shutdown,
+}
+
+/// Unified internal service channel. `BtHandle` sends `Public`;
+/// `MediaEndpoint1` and shutdown send `Internal`.
+#[derive(Debug)]
+pub(crate) enum BtServiceCommand {
+    Public(BtCommand),
+    Internal(BtInternalCommand),
 }
 
 #[derive(Debug, Default)]
@@ -171,9 +178,9 @@ pub struct BluezService {
     pub cfg: Arc<crate::config::Config>,
     pub state: ServiceState,
     pub events: tokio::sync::mpsc::Sender<BtEvent>,
-    cmds: tokio::sync::mpsc::Receiver<BtCommand>,
+    cmds: tokio::sync::mpsc::Receiver<BtServiceCommand>,
     /// Clone of the command sender, used by the endpoint event forwarder.
-    endpoint_cmds: tokio::sync::mpsc::Sender<BtCommand>,
+    endpoint_cmds: tokio::sync::mpsc::Sender<BtServiceCommand>,
     current_conn: Option<Arc<zbus::Connection>>,
     pairing_window: Option<Arc<agent::PairingWindowState>>,
     /// One stop flag per active A2DP transport path.
@@ -188,11 +195,26 @@ pub struct BluezService {
 }
 
 impl BluezService {
-    pub fn new(
+    /// Spawn `BluezService`, return cloneable `BtHandle`; no raw channels,
+    /// no custom IPC. Internal A2DP/shutdown stays `pub(crate)`.
+    pub fn spawn(
         cfg: Arc<crate::config::Config>,
         events: tokio::sync::mpsc::Sender<BtEvent>,
-        cmds: tokio::sync::mpsc::Receiver<BtCommand>,
-        endpoint_cmds: tokio::sync::mpsc::Sender<BtCommand>,
+        duck: Arc<AtomicBool>,
+    ) -> BtHandle {
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel::<BtServiceCommand>(32);
+        let endpoint_cmds = cmd_tx.clone();
+        let handle = BtHandle::new(cmd_tx);
+        let service = BluezService::new(cfg, events, cmd_rx, endpoint_cmds, duck);
+        tokio::spawn(service.run());
+        handle
+    }
+
+    pub(crate) fn new(
+        cfg: Arc<crate::config::Config>,
+        events: tokio::sync::mpsc::Sender<BtEvent>,
+        cmds: tokio::sync::mpsc::Receiver<BtServiceCommand>,
+        endpoint_cmds: tokio::sync::mpsc::Sender<BtServiceCommand>,
         duck: Arc<AtomicBool>,
     ) -> BluezService {
         BluezService {
@@ -277,9 +299,11 @@ impl BluezService {
                     // every exit path, otherwise a later `pending` state can
                     // never start a new worker.
                     let _ = cmd_tx
-                        .send(BtCommand::A2dpAcquireFailed {
-                            transport: path.clone(),
-                        })
+                        .send(BtServiceCommand::Internal(
+                            BtInternalCommand::A2dpAcquireFailed {
+                                transport: path.clone(),
+                            },
+                        ))
                         .await;
                     return;
                 }
@@ -322,9 +346,11 @@ impl BluezService {
                         timeout_s = A2DP_ACQUIRE_TIMEOUT.as_secs(),
                         "A2DP TryAcquire timed out; waiting for a new pending state");
                     let _ = cmd_tx
-                        .send(BtCommand::A2dpAcquireFailed {
-                            transport: path.clone(),
-                        })
+                        .send(BtServiceCommand::Internal(
+                            BtInternalCommand::A2dpAcquireFailed {
+                                transport: path.clone(),
+                            },
+                        ))
                         .await;
                     return;
                 }
@@ -332,9 +358,11 @@ impl BluezService {
             let Some((fd, read_mtu)) = acquired else {
                 // Stopped before the transport became available (idle event).
                 let _ = cmd_tx
-                    .send(BtCommand::A2dpAcquireFailed {
-                        transport: path.clone(),
-                    })
+                    .send(BtServiceCommand::Internal(
+                        BtInternalCommand::A2dpAcquireFailed {
+                            transport: path.clone(),
+                        },
+                    ))
                     .await;
                 return;
             };
@@ -351,9 +379,11 @@ impl BluezService {
                     duck: duck.clone(),
                 }) {
                     tracing::warn!(error = %e, "A2DP AAC worker failed");
-                    let _ = fail_tx.try_send(BtCommand::A2dpAcquireFailed {
-                        transport: fail_path,
-                    });
+                    let _ = fail_tx.try_send(BtServiceCommand::Internal(
+                        BtInternalCommand::A2dpAcquireFailed {
+                            transport: fail_path,
+                        },
+                    ));
                 }
             });
         });
@@ -541,10 +571,10 @@ impl BluezService {
             while let Some(event) = endpoint_rx.recv().await {
                 let cmd = match event {
                     a2dp::EndpointEvent::Configured { transport } => {
-                        BtCommand::A2dpConfigured { transport }
+                        BtServiceCommand::Internal(BtInternalCommand::A2dpConfigured { transport })
                     }
                     a2dp::EndpointEvent::Cleared { transport } => {
-                        BtCommand::A2dpCleared { transport }
+                        BtServiceCommand::Internal(BtInternalCommand::A2dpCleared { transport })
                     }
                 };
                 if endpoint_cmds.send(cmd).await.is_err() {
@@ -626,15 +656,15 @@ impl BluezService {
                 }
                 cmd = self.cmds.recv() => {
                     match cmd {
-                        Some(BtCommand::PairingOn { timeout }) => {
+                        Some(BtServiceCommand::Public(BtCommand::PairingOn { timeout })) => {
                             self.open_pairing(&adapter, timeout).await;
                             continue;
                         }
-                        Some(BtCommand::PairingOff) => {
+                        Some(BtServiceCommand::Public(BtCommand::PairingOff)) => {
                             self.close_pairing(&adapter, false).await;
                             continue;
                         }
-                        Some(BtCommand::Media(avrcp_cmd)) => {
+                        Some(BtServiceCommand::Public(BtCommand::Media(avrcp_cmd))) => {
                             let avrcp = crate::bluetooth::avrcp::Avrcp::new(self.current_conn.clone().unwrap());
                             let delivered = avrcp
                                 .send(&self.state.devices, avrcp_cmd)
@@ -646,7 +676,7 @@ impl BluezService {
                                 .await;
                             continue;
                         }
-                        Some(BtCommand::AssistantPause { reply }) => {
+                        Some(BtServiceCommand::Internal(BtInternalCommand::AssistantPause { reply })) => {
                             let state = if let Some(conn) = self.current_conn.clone() {
                                 let avrcp = crate::bluetooth::avrcp::Avrcp::new(conn);
                                 let was_playing = avrcp.playback_status(&self.state.devices).await;
@@ -662,7 +692,7 @@ impl BluezService {
                             let _ = reply.send(state);
                             continue;
                         }
-                        Some(BtCommand::AssistantResume { was_playing }) => {
+                        Some(BtServiceCommand::Internal(BtInternalCommand::AssistantResume { was_playing })) => {
                             if was_playing {
                                 if let Some(conn) = self.current_conn.clone() {
                                     let avrcp = crate::bluetooth::avrcp::Avrcp::new(conn);
@@ -680,11 +710,11 @@ impl BluezService {
                             }
                             continue;
                         }
-                        Some(BtCommand::SetVolume { pct }) => {
+                        Some(BtServiceCommand::Public(BtCommand::SetVolume { pct })) => {
                             self.send_avrcp_volume(&conn, pct).await;
                             continue;
                         }
-                        Some(BtCommand::A2dpConfigured { transport }) => {
+                        Some(BtServiceCommand::Internal(BtInternalCommand::A2dpConfigured { transport })) => {
                             // Audio is flowing: the device we kept the window
                             // open for is fully set up. No need to wait out
                             // the rest of the connect grace.
@@ -697,11 +727,11 @@ impl BluezService {
                             self.start_a2dp_worker(&conn, &transport).await;
                             continue;
                         }
-                        Some(BtCommand::A2dpCleared { transport }) => {
+                        Some(BtServiceCommand::Internal(BtInternalCommand::A2dpCleared { transport })) => {
                             self.stop_a2dp_worker(&transport).await;
                             continue;
                         }
-                        Some(BtCommand::A2dpAcquireFailed { transport }) => {
+                        Some(BtServiceCommand::Internal(BtInternalCommand::A2dpAcquireFailed { transport })) => {
                             // No fd was acquired, so only drop the reserved
                             // slot. A later State=pending signal can retry.
                             self.a2dp_workers.remove(&transport);
@@ -710,7 +740,7 @@ impl BluezService {
                             }
                             continue;
                         }
-                        Some(BtCommand::Shutdown) | None => return Ok(()),
+                        Some(BtServiceCommand::Internal(BtInternalCommand::Shutdown)) | None => return Ok(()),
                     }
                 }
             };

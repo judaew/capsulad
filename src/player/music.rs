@@ -73,33 +73,61 @@ impl MusicStatusProbe {
     }
 }
 
-#[derive(Debug)]
-pub struct MusicLaneHandle {
+/// Cloneable command + status handle. Does not own the worker thread.
+#[derive(Clone, Debug)]
+pub struct MusicHandle {
     tx: SyncSender<MusicCommand>,
     probe: MusicStatusProbe,
-    join: Option<std::thread::JoinHandle<()>>,
 }
 
-impl MusicLaneHandle {
+impl MusicHandle {
     pub fn send(&self, cmd: MusicCommand) {
         if let Err(e) = self.tx.try_send(cmd) {
             tracing::debug!(error = %e, "music lane command rejected");
         }
     }
 
-    /// Clone of the command channel for tasks that only need to send (e.g.
-    /// the assistant's temporary pause/restore). The worker owns all state.
-    pub fn command_sender(&self) -> SyncSender<MusicCommand> {
-        self.tx.clone()
+    pub fn try_send(&self, cmd: MusicCommand) -> Result<(), String> {
+        self.tx.try_send(cmd).map_err(|e| e.to_string())
     }
 
-    /// Cloneable probe for callers that must not own the worker thread.
     pub fn probe(&self) -> MusicStatusProbe {
         self.probe.clone()
     }
 
+    pub fn status(&self) -> Option<MusicStatus> {
+        self.probe.status()
+    }
+
+    pub fn playing(&self) -> bool {
+        self.probe.playing()
+    }
+}
+
+/// Owner handle for the `MusicLane` worker. Clone `MusicHandle` for tasks.
+#[derive(Debug)]
+pub struct MusicLaneHandle {
+    handle: MusicHandle,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MusicLaneHandle {
+    pub fn send(&self, cmd: MusicCommand) {
+        self.handle.send(cmd);
+    }
+
+    /// Cloneable command + status handle for tasks that must not own shutdown.
+    pub fn music_handle(&self) -> MusicHandle {
+        self.handle.clone()
+    }
+
+    /// Cloneable probe for callers that must not own the worker thread.
+    pub fn probe(&self) -> MusicStatusProbe {
+        self.handle.probe()
+    }
+
     pub fn shutdown(mut self) {
-        let _ = self.tx.send(MusicCommand::Shutdown);
+        let _ = self.handle.tx.send(MusicCommand::Shutdown);
         self.join.take().map(std::thread::JoinHandle::join);
     }
 }
@@ -184,10 +212,12 @@ pub fn start(cfg: Arc<Config>) -> CapResult<MusicLaneHandle> {
         })
         .map_err(crate::error::CapError::other)?;
     Ok(MusicLaneHandle {
-        tx,
-        probe: MusicStatusProbe {
-            req_tx,
-            reply_rx: Arc::new(Mutex::new(reply_rx)),
+        handle: MusicHandle {
+            tx,
+            probe: MusicStatusProbe {
+                req_tx,
+                reply_rx: Arc::new(Mutex::new(reply_rx)),
+            },
         },
         join: Some(join),
     })

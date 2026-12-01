@@ -11,10 +11,11 @@
 //! - `sys_volume` — fixed level for short UI sounds (BT connect, mic, pairing).
 //!   Read from `/data/capsula/config/sys_volume`, default 40. Edit that file
 //!   over adb/vi; it is never changed by touch or by AVRCP absolute volume.
-//! - `mus_volume` — in-memory level for local music and A2DP PCM. The rotate
-//!   gesture owns it only while no BT source is connected; with a BT source,
-//!   AVRCP absolute volume is authoritative. Never persisted: the BT source
-//!   remembers its own volume.
+//! - `mus_volume` — local music/A2DP baseline. Persisted locally in
+//!   `/data/capsula/config/mus_volume`, default 40. BT/AVRCP and AirPlay/AP1
+//!   source volume are not persisted: those sources own it; BT rotate uses
+//!   AVRCP when connected. Cast/other sources can be memory-only. `sys_volume`
+//!   remains independent.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -760,6 +761,12 @@ impl Config {
         self.data_dir.join("config").join("sys_volume")
     }
 
+    /// Persisted local music volume. BT/AVRCP and AirPlay source volume are
+    /// owned by the source and are not written here.
+    pub fn mus_volume_file(&self) -> PathBuf {
+        self.data_dir.join("config").join("mus_volume")
+    }
+
     /// Secret file for the assistant. Never commit it; the daemon only reads.
     pub fn assistant_env_file(&self) -> PathBuf {
         resolve_path(
@@ -785,8 +792,8 @@ impl Config {
     }
 }
 
-/// Load the system-sounds volume. Music volume is deliberately NOT persisted:
-/// the BT source remembers AVRCP volume, and touch changes stay in memory.
+/// Load the system-sounds volume. UI sounds use a separate file and are not
+/// touched by `mus_volume`, BT/AVRCP or AirPlay.
 pub fn load_sys_volume(cfg: &Config) -> u32 {
     let path = cfg.sys_volume_file();
     match std::fs::read_to_string(&path) {
@@ -815,6 +822,45 @@ pub fn load_sys_volume(cfg: &Config) -> u32 {
             cfg.sys_volume_default
         }
     }
+}
+
+/// Load persisted local `mus_volume`. BT/AVRCP and AirPlay source volume are
+/// not read from or written to this file. `mus_volume_default` is fallback.
+pub fn load_mus_volume(cfg: &Config) -> u32 {
+    let path = cfg.mus_volume_file();
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match text.trim().parse::<i64>() {
+            Ok(n) if (0..=100).contains(&n) => n as u32,
+            Ok(n) => {
+                tracing::warn!(value = n, file = %path.display(),
+                    "mus_volume out of range; using default");
+                cfg.mus_volume_default
+            }
+            Err(_) => {
+                tracing::warn!(file = %path.display(),
+                    "mus_volume file corrupted; using default");
+                cfg.mus_volume_default
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => cfg.mus_volume_default,
+        Err(e) => {
+            tracing::warn!(error = %e, "mus_volume file unreadable; using default");
+            cfg.mus_volume_default
+        }
+    }
+}
+
+/// Persist local `mus_volume`. Not called for BT/AVRCP, AirPlay or cast/source
+/// volume. Callers keep in-memory `mus_volume` regardless; persistence is
+/// best-effort and never fatal.
+pub fn save_mus_volume(cfg: &Config, pct: u32) -> CapResult<()> {
+    let pct = pct.clamp(0, 100);
+    let path = cfg.mus_volume_file();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(CapError::other)?;
+    }
+    std::fs::write(&path, format!("{pct}\n")).map_err(CapError::other)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1103,6 +1149,23 @@ mod tests {
         )
         .unwrap();
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn mus_volume_file_is_read_and_clamped() {
+        let mut cfg = Config::default();
+        let dir = std::env::temp_dir().join(format!("capsula-mus-volume-{}", std::process::id()));
+        cfg.data_dir = dir.clone();
+        cfg.mus_volume_default = 40;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(load_mus_volume(&cfg), 40, "missing file -> default");
+        save_mus_volume(&cfg, 65).unwrap();
+        assert_eq!(load_mus_volume(&cfg), 65);
+        std::fs::write(cfg.mus_volume_file(), "140\n").unwrap();
+        assert_eq!(load_mus_volume(&cfg), 40, "out of range -> default");
+        save_mus_volume(&cfg, 140).unwrap();
+        assert_eq!(load_mus_volume(&cfg), 100, "save clamps");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

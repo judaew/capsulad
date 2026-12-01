@@ -1,5 +1,5 @@
 ---
-revision: capsulad 1.0.1
+revision: capsulad 1.1.0
 ---
 
 # Device constants
@@ -187,11 +187,14 @@ event carries the on or off state.
 
 The device uses two independent volume levels:
 
-- `sys_volume` for system sounds and TTS. Stored in
+- `sys_volume` for system sounds. Stored in
   `/data/capsula/config/sys_volume`, default value 40. The file can be edited
   by hand; its contents are reread before every sound playback.
-- `mus_volume` for music. During a Bluetooth connection the initial value is
-  synchronised with the remote device volume according to AVRCP.
+- `mus_volume` for music; local `mus_volume` is persisted in
+  `/data/capsula/config/mus_volume`. During Bluetooth or AirPlay/AP1 the
+  source volume is synchronised; those source volumes are not persisted.
+  Cast or other memory-only sources are not persisted. `sys_volume` is
+  independent. TTS uses `assistant_sink`.
 
 Gestures and AVRCP change `mus_volume`, but not `sys_volume`.
 

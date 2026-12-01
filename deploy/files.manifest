@@ -39,5 +39,6 @@ EXAMPLE_CONFIG="capsulad-example.conf"
 # Data under /data/capsula is created by the installer but untouched by uninstall.
 # /data/capsula/config/sys_volume (system sound volume, default 40) is created only
 # when missing: it is an operator-editable file.
-# Music volume is not persisted: it lives in daemon memory, with no file.
+# Local mus_volume may be persisted in /data/capsula/config/mus_volume;
+# BT/AVRCP and AirPlay source volume are not persisted.
 DATA_DIRS="/data/capsula/music /data/capsula/config /data/capsula/state"

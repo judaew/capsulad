@@ -1,8 +1,10 @@
 //! Diagnostic subcommands shipped in the multicall `capsulad` binary.
 //!
 //! Tools work independently of the daemon and access system interfaces
-//! directly (sysfs, evdev, PulseAudio, D-Bus). They are internal to the
-//! crate: the public surface is [`crate::run`] only.
+//! directly (sysfs, evdev, PulseAudio, D-Bus). `capbt` remains a standalone
+//! diagnostic process, not an in-daemon `BtHandle`; in-daemon extensions use
+//! `crate::bluetooth`. `no custom IPC`; `capsulad capbt` can conflict with a
+//! running daemon's BlueZ Agent1/A2DP ownership. Tools are gradually optional.
 
 pub(crate) mod animctl;
 pub(crate) mod capbt;

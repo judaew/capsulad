@@ -25,14 +25,15 @@ use tokio::task::{JoinError, spawn_blocking};
 
 use crate::anim::model::Animation;
 use crate::assistant::intents::AssistantAction;
-use crate::bluetooth::{AssistantPauseState, BtCommand};
+use crate::bluetooth::AssistantPauseState;
 use crate::config::Config;
+use crate::daemon::Capsula;
 use crate::daemon::actions::SND_LISTENING_START;
 use crate::daemon::led_manager::{LedManager, LedOwner};
 use crate::error::{CapError, CapResult};
 use crate::player::SoundsLaneControl;
 use crate::player::commands::{MusicCommand, SoundRequest};
-use crate::player::music::MusicStatusProbe;
+use crate::player::music::{MusicHandle, MusicStatusProbe};
 
 pub use config::{AssistantKeys, load_keys};
 pub use history::{History, Message};
@@ -128,8 +129,8 @@ pub struct AssistantContext {
     pub duck: Arc<AtomicBool>,
     /// Full clear semantics (stop in-flight sound, drop queued sounds too).
     pub sounds: Option<SoundsLaneControl>,
-    pub bt_cmds: Option<mpsc::Sender<BtCommand>>,
-    pub music_tx: Option<std::sync::mpsc::SyncSender<MusicCommand>>,
+    pub bt_cmds: Option<crate::bluetooth::BtHandle>,
+    pub music_tx: Option<MusicHandle>,
     /// Read-only view of the local music worker, used to remember whether a
     /// track was playing before the trigger.
     pub music_status: Option<MusicStatusProbe>,
@@ -152,6 +153,49 @@ pub struct AssistantContext {
 }
 
 impl AssistantContext {
+    /// Build assistant context from `Capsula` stack handles. no custom IPC;
+    /// no `Extension`. Assistant-specific pieces remain explicit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_capsula(
+        capsula: &Capsula<'_>,
+        cfg: Arc<Config>,
+        keys: Arc<AssistantKeys>,
+        ack_anim: Option<Arc<Animation>>,
+        listening_anim: Option<Arc<Animation>>,
+        thinking_anim: Option<Arc<Animation>>,
+        error_anim: Option<Arc<Animation>>,
+        level: Arc<AtomicU32>,
+        duck: Arc<AtomicBool>,
+        actions_tx: Option<mpsc::Sender<(AssistantAction, oneshot::Sender<()>)>>,
+        playback_override: Arc<AtomicBool>,
+        weather: weather::WeatherCache,
+        history: Arc<Mutex<History>>,
+        restore_play: Arc<Mutex<Option<bool>>>,
+        local_restore_play: Arc<Mutex<Option<bool>>>,
+    ) -> AssistantContext {
+        AssistantContext {
+            cfg,
+            keys,
+            led_manager: capsula.led_manager.clone(),
+            ack_anim,
+            listening_anim,
+            thinking_anim,
+            error_anim,
+            level,
+            duck,
+            sounds: capsula.sounds.clone(),
+            bt_cmds: capsula.bt.clone(),
+            music_tx: capsula.music.clone(),
+            music_status: capsula.music.as_ref().map(|m| m.probe()),
+            actions_tx,
+            playback_override,
+            weather,
+            history,
+            restore_play,
+            local_restore_play,
+        }
+    }
+
     async fn pause_music(&self) -> AssistantPauseState {
         let fallback = AssistantPauseState {
             delivered: false,
@@ -161,11 +205,7 @@ impl AssistantContext {
             return fallback;
         };
         let (tx, rx) = oneshot::channel();
-        if bt
-            .send(BtCommand::AssistantPause { reply: tx })
-            .await
-            .is_err()
-        {
+        if bt.assistant_pause(tx).await.is_err() {
             return fallback;
         }
         match tokio::time::timeout(Duration::from_millis(1200), rx).await {
@@ -184,7 +224,7 @@ impl AssistantContext {
         if let Some(bt) = &self.bt_cmds {
             let _ = tokio::time::timeout(
                 Duration::from_millis(1200),
-                bt.send(BtCommand::AssistantResume { was_playing }),
+                bt.assistant_resume(was_playing),
             )
             .await;
         }
@@ -194,7 +234,7 @@ impl AssistantContext {
     /// leave nothing to restore after the answer.
     fn pause_music_lane(&self) {
         if let Some(tx) = &self.music_tx {
-            let _ = tx.try_send(MusicCommand::Pause);
+            tx.send(MusicCommand::Pause);
         }
     }
 
@@ -203,7 +243,7 @@ impl AssistantContext {
             return;
         }
         if let Some(tx) = &self.music_tx {
-            let _ = tx.try_send(MusicCommand::Play);
+            tx.send(MusicCommand::Play);
             tracing::info!("assistant local music restored");
         }
     }

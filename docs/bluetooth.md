@@ -1,5 +1,5 @@
 ---
-revision: capsulad 1.0.1
+revision: capsulad 1.1.0
 ---
 
 # Bluetooth
@@ -80,8 +80,8 @@ The daemon does not send `Stop` before acquisition: that would interrupt the
 source stream and determine subsequent restoration. It only waits until BlueZ
 moves the transport to the `pending` state.
 
-After a timeout or a proxy construction error, the `A2dpAcquireFailed` event
-frees the reserved slot. If BlueZ reports a new `State=pending`, the daemon can
+After a timeout or a proxy construction error, the `BtInternalCommand::A2dpAcquireFailed`
+frees the reserved slot; it is internal, not public `BtEvent`. If BlueZ reports a new `State=pending`, the daemon can
 retry.
 
 ### 2.4. Reception and decoding
@@ -138,13 +138,15 @@ not used: it would reset the track position.
 
 The device uses two independent volume levels:
 
-- `mus_volume` for music;
-- `sys_volume` for system sounds and TTS.
+- `mus_volume` for music; local `mus_volume` is persisted, BT/AVRCP and
+  AirPlay source volume are not persisted;
+- `sys_volume` for system sounds. TTS uses `assistant_sink`.
 
 See section 3 in [device-constants.md](device-constants.md).
 
 Bluetooth and AVRCP work with `mus_volume`. `sys_volume` is independent of
-Bluetooth control.
+Bluetooth control. BT/AVRCP source volume is not persisted; local
+`mus_volume` is persisted only when no BT/AP1 source is authoritative.
 
 During A2DP setup the daemon reads `MediaTransport1.Volume` once and publishes
 the corresponding `BtEvent::VolumeChanged`. The orchestrator updates
@@ -152,13 +154,21 @@ the corresponding `BtEvent::VolumeChanged`. The orchestrator updates
 `VolumeChanged` events arrive only when the source changes volume. If the
 property is unavailable, the current local value is kept.
 
-Touch panel rotation and AVRCP commands change `mus_volume`.
+Touch panel rotation and AVRCP commands change `mus_volume`, not `sys_volume`.
+Local `mus_volume` is persisted in `mus_volume`; BT/AVRCP and AirPlay source
+volume are not. `VolumeController`, `VolumeApi`, `VolumeSource`. `master`,
+`sys`, `mus`. no custom IPC.
 
 ## 4. Bluetooth device control
 
-The D-Bus API is used to interact with BlueZ.
+The D-Bus API is used to interact with BlueZ. `BluezService::spawn` returns
+`BtHandle`; public `BtCommand` is `PairingOn`, `PairingOff`, `Media`,
+`SetVolume`. `A2dp*`, `Shutdown`, `AssistantPause`, `AssistantResume` are
+`BtInternalCommand` `pub(crate)`; no raw `mpsc`; no custom IPC. no `Extension`.
 
-The capsulad capbt utility provides Bluetooth control commands:
+The capsulad capbt utility provides Bluetooth control commands (standalone
+diagnostic; no custom IPC; no `BtHandle`; possible Agent1/A2DP conflict; can be
+dropped gradually):
 
 - device discovery;
 - pairing;
