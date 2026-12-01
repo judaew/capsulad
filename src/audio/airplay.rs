@@ -4,10 +4,11 @@
 //! PulseAudio through the existing `pa_simple` wrapper. Audio is decoded by
 //! shairplay into interleaved `f32` samples; we convert to s16le for PA.
 
+use std::net::Ipv6Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use shairplay::{Ap1Encryption, AudioFormat, AudioHandler, AudioSession, RaopServer};
+use shairplay::{Ap1Encryption, AudioFormat, AudioHandler, AudioSession, BindConfig, RaopServer};
 use tokio::sync::mpsc;
 
 use crate::audio::pcm::{PcmChunk, PcmSpec};
@@ -175,7 +176,7 @@ impl AirplayService {
         let handler = Arc::new(Handler { shared });
         let mut builder = RaopServer::builder()
             .name(cfg.airplay_name.clone())
-            .port(cfg.airplay_port)
+            .bind(airplay_bind_config(cfg.airplay_port))
             .advertise_encryption([
                 Ap1Encryption::None,
                 Ap1Encryption::Rsa,
@@ -198,6 +199,29 @@ impl AirplayService {
     pub async fn stop(mut self) {
         self.server.stop().await;
         tracing::info!("AirPlay receiver stopped");
+    }
+}
+
+/// Choose listeners that can actually bind together on this host.
+///
+/// shairplay's default is `0.0.0.0` followed by `[::]`. On Linux with
+/// `bindv6only=0` the second bind fails with `EADDRINUSE`, so the receiver
+/// advertises an AAAA record but never listens on it. A single dual-stack
+/// `[::]` listener accepts both IPv4 and IPv6 in that case.
+fn airplay_bind_config(port: u16) -> BindConfig {
+    let dual_stack = std::fs::read_to_string("/proc/sys/net/ipv6/bindv6only")
+        .map(|v| v.trim() == "0")
+        .unwrap_or(false);
+    make_bind_config(port, dual_stack)
+}
+
+fn make_bind_config(port: u16, dual_stack: bool) -> BindConfig {
+    if dual_stack {
+        BindConfig::new()
+            .port(port)
+            .addrs([Ipv6Addr::UNSPECIFIED.into()])
+    } else {
+        BindConfig::new().port(port)
     }
 }
 
@@ -231,4 +255,26 @@ pub fn volume_db_to_pct(db: f32) -> u32 {
     // AirPlay reports 0.0 as max, -30.0 as very quiet. Map -30..0 -> 0..100.
     let pct = ((db + 30.0) / 30.0 * 100.0).round();
     pct.clamp(0.0, 100.0) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dual_stack_binds_one_ipv6_wildcard() {
+        let bind = make_bind_config(5000, true);
+        assert_eq!(
+            bind.bind_addrs,
+            vec![std::net::IpAddr::V6(Ipv6Addr::UNSPECIFIED)]
+        );
+        assert_eq!(bind.port, 5000);
+    }
+
+    #[test]
+    fn non_dual_stack_keeps_shairplay_defaults() {
+        let bind = make_bind_config(5000, false);
+        assert!(bind.bind_addrs.is_empty());
+        assert_eq!(bind.port, 5000);
+    }
 }
